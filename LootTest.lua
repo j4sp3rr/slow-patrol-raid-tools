@@ -393,7 +393,7 @@ local CHAPTERS = {
     { words = "Two settings worth knowing: a sound when a vote starts, and passing by itself on items only other classes can use.",
       small = "Try them: what you change in the tour is back afterwards.", at = "votes", point = hub("votes") },
   } },
-  { key = "lead", name = "Leading a raid", course = "lead", v = 7, steps = {
+  { key = "lead", name = "Leading a raid", course = "lead", v = 8, steps = {
     { words = "Before the raid: on the website open Groups and press Copy for the addon. Paste it here: that fills Bosses with tonight's groups and assignments.",
       at = "main", point = hub("paste") },
     { new = 5, words = "**Bosses** has the boss list. Pick the boss; **Post** tells everybody their assignment, and the buffs the first time. **Set up groups** moves people to their groups. Both need raid leader or assistant.",
@@ -420,7 +420,7 @@ local CHAPTERS = {
     { new = 2, words = "**Recruit** finds pugs. Pick the raid, then press **1 Search**: single players who listed themselves show up, best for the open places first.",
       small = "Pretend: no search goes out.",
       at = "recruit", show = recruits(false), point = main("search"), done = function() return U.Try(ns.Main, "Searched") end },
-    { new = 2, words = "**2 Copy names**, paste them in the website's Pug helper, then **3 Paste answer** with what it gives back: their gear and fit show in the list.",
+    { new = 8, words = "**2 Copy names**, paste them in the website's Pug helper, then **3 Paste answer** with what it gives back: their gear and fit show in the list.",
       small = "With pugs for both Barrow raids pasted, Scores and open places of picks Raid 1, Raid 2 or Both raids.",
       at = "recruit", show = recruits(true), point = main("names") },
     { new = 2, words = "**Invite** or **Whisper** per row; Whisper sends the text under the list. The tabs **Whispers** and **Raid** show who wrote you and who is with you.",
