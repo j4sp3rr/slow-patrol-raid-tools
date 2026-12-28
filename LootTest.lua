@@ -1296,7 +1296,7 @@ function X.Ring() return shownRing and shownRing:IsShown() and shownRing or nil 
 
 -- why no tour starts now, or nil
 function X.Why()
-  if ns.practice then return "end the practice raid first: /spt practice" end
+  if ns.practice then return "end the practice raid first" end
   if V.testing then return nil end
   if not (M and N) then return "This part did not load. /sp check says what your game lacks." end
   if M.Open() or V.Open() then return "not now: a vote is running." end
@@ -1433,7 +1433,7 @@ local function build()
     return function()
       answered = true
       ask:Hide()
-      if ask.kind == "example" then return show and X.Start(ask.news) end  -- the staging addon's: nothing is kept
+      if ask.kind == "example" then return show and X.Start(ask.news) end  -- the example: nothing is kept
       if not show then return skipNews(ask.news) end
       count(ask.news, "shown")
       X.Start("new")

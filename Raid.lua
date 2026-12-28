@@ -3,7 +3,7 @@
 -- Everything happens on a click; nothing is moved, invited or posted by itself. The one automatic message is the addon's own hidden answer
 -- "I have the addon" to the leader who sent the assignments.
 local _, ns = ...
--- this file's own view of the game, for the test addon's practice raid (addon/SlowPatrolTest/Practice.lua). Empty: the game itself
+-- this file's own view of the game, so that a practice raid can stand in for it. Empty: the game itself
 -- ColorMixin has to stand in it itself: the game looks there, without the fallback, before it answers with a colour
 ns.RaidEnv = setmetatable({ ColorMixin = ColorMixin }, { __index = _G, __newindex = _G })
 if setfenv then setfenv(1, ns.RaidEnv) end

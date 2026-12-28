@@ -33,10 +33,8 @@ local HEADS = {
   group = { "Name", "", "Role", "Where", "Fit", "Gear", "BiS", "iLvl", "Result" },
 }
 
--- the temporary staging addon's, when it is there: how a search of ours went
-local function tell(how, why)
-  if SlowPatrolTestSearch then pcall(SlowPatrolTestSearch, how, why) end
-end
+-- how a search of ours went; nothing is kept of it
+local function tell(how, why) end
 
 local inspected = {}  -- name -> {ilvl, status, text}, this session only
 local run             -- the running "Inspect raid"
@@ -1685,7 +1683,6 @@ U.On(events, "OnEvent", function(_, event, first, ...)
     U.Try(Master, "Seen")  -- since when somebody is offline: a vote waits two minutes for them
     if event == "UNIT_CONNECTION" then return end
   end
-  if event == "PLAYER_ENTERING_WORLD" and SlowPatrolTestRaid then pcall(SlowPatrolTestRaid, ns) end  -- the test addon's practice raid
   if event == "PLAYER_REGEN_DISABLED" or event == "PLAYER_REGEN_ENABLED" or event == "PLAYER_ENTERING_WORLD" or event == "ZONE_CHANGED_NEW_AREA"
     or event == "GROUP_ROSTER_UPDATE" or event == "GUILD_ROSTER_UPDATE" then
     if event == "GUILD_ROSTER_UPDATE" then U.Try(Vote, "Event", event) end  -- the old list goes first: the tour's question reads the new one
