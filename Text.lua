@@ -1,0 +1,309 @@
+-- Text handling only, no WoW calls, so tests/test_addon.py can run it.
+local _, ns = ...
+local T = {}
+if ns then ns.Text = T end
+
+local WEEK = 7 * 24 * 3600
+local STATUS = { ok = true, look = true, unknown = true }
+-- head, chest, legs, feet, wrist, hands, back, main hand; a shield in the off hand is added by readGear
+T.ENCHANT_SLOTS = { [1] = true, [5] = true, [7] = true, [8] = true, [9] = true, [10] = true, [15] = true, [16] = true }
+
+-- no ";" "|" or line breaks in a field ("|" would also colour or link text on screen).
+-- Not %s: in some locales it eats byte A0, which is half of an accented letter.
+function T.Clean(s)
+  s = tostring(s or ""):gsub("[;| \t\r\n]+", " ")
+  return (s:gsub("^ ", ""):gsub(" $", ""))
+end
+
+-- "First Last" and "First-Last" become "First Last"; a lone first name stays
+function T.Name(s)
+  s = T.Clean(s)
+  local first, surname = s:match("^([^ %-]+)%-([^ %-]+)$")
+  if first then return first .. " " .. surname end
+  return s
+end
+
+local function cut(s, max)  -- by character, never inside one
+  local out, n = {}, 0
+  for ch in s:gmatch("[%z\1-\127\194-\244][\128-\191]*") do
+    n = n + 1
+    if n > max then break end
+    out[n] = ch
+  end
+  return table.concat(out)
+end
+
+function T.Roles(tank, healer, damage)
+  return (tank and "T" or "") .. (healer and "H" or "") .. (damage and "D" or "")
+end
+
+function T.Level(ilvl)  -- whole number, or nil when unknown
+  ilvl = tonumber(ilvl)
+  if ilvl and ilvl > 0 then return math.floor(ilvl + 0.5) end
+end
+
+local function tbl(t, key) return type(t) == "table" and type(t[key]) == "table" and t[key] or {} end
+local function anyTicked(t)
+  for _, on in pairs(t) do if on == true then return true end end
+end
+
+-- Does a single player pass the filters LFG Forever saved at its last search? Nothing ticked is no filter, a level of 0
+-- is no limit, and what cannot be read (nil) keeps the player. p: {roles, class, level, style}; roles nil = not readable
+function T.Wanted(filters, p)
+  local roles, classes = tbl(filters, "playerRoles"), tbl(filters, "playerClasses")
+  local levels, styles = tbl(filters, "playerLevels"), tbl(filters, "playstyles")
+  if p.roles and (roles.tank == true or roles.healer == true or roles.dps == true) and not (
+      (roles.tank == true and p.roles:find("T")) or (roles.healer == true and p.roles:find("H"))
+      or (roles.dps == true and p.roles:find("D"))) then
+    return false
+  end
+  if p.class and anyTicked(classes) and classes[p.class] ~= true then return false end
+  local min, max = tonumber(levels.min) or 0, tonumber(levels.max) or 0
+  if p.level and ((min > 0 and p.level < min) or (max > 0 and p.level > max)) then return false end
+  if p.style and anyTicked(styles) and styles[p.style] ~= true then return false end
+  return true
+end
+
+-- the LFG Forever filters for players that are set but not applied here, in words
+function T.NotFollowed(filters)
+  local out = {}
+  local far = type(filters) == "table" and filters.dungeonDistance
+  if far == "near" or far == "within3" or far == "continent" then out[#out + 1] = "dungeon distance" end
+  if tbl(filters, "playerFilters").noBossesDefeated == true then out[#out + 1] = "no bosses defeated" end
+  if #out > 0 then return "LFG Forever filter not applied: " .. table.concat(out, ", ") end
+end
+
+local function bareName(s) return (tostring(s or ""):lower():gsub("^the ", ""):gsub("[^%w]", "")) end
+
+-- The game's activities for the raid the website names ("The Barrow Deeps, Raid 1"): the same name whatever the case, a leading "the" and the
+-- punctuation. list: {id, category, fullName, shortName}. -> the ids, their category (that of the first match), its name in the game; nil
+function T.RaidIds(title, list)
+  local want = title and bareName(title:match("^(.-), Raid") or title)
+  if not want or want == "" then return nil end
+  local ids, category, name = {}, nil, nil
+  for _, a in ipairs(list) do
+    if (bareName(a.fullName) == want or bareName(a.shortName) == want) and (not category or a.category == category) then
+      category, name = a.category, name or a.fullName or a.shortName
+      ids[#ids + 1] = a.id
+    end
+  end
+  if category then return ids, category, name end
+end
+
+-- rows: {name, class, ilvl, roles, where}; a row without a name is left out
+function T.Export(rows)
+  local out = { "SP1" }
+  for _, r in ipairs(rows) do
+    local name = T.Name(r.name)
+    if name ~= "" then
+      out[#out + 1] = table.concat({ name, T.Clean(r.class), tostring(T.Level(r.ilvl) or ""), r.roles or "", r.where }, ";")
+    end
+  end
+  return table.concat(out, "\n")
+end
+
+-- non-blank lines of a paste, without a BOM
+local function lines(s)
+  local out = {}
+  for l in tostring(s or ""):gsub("^\239\187\191", ""):gmatch("[^\r\n]+") do
+    if T.Clean(l) ~= "" then out[#out + 1] = l end
+  end
+  return out
+end
+
+local function fields(l)
+  local out = {}
+  for f in (l .. ";"):gmatch("([^;]*);") do out[#out + 1] = f end
+  return out
+end
+
+T.Lines, T.Fields = lines, fields
+
+-- one paste may hold both: the results part and the scores part, each from its own header line on; nil when absent
+function T.Split(s)
+  local part, at = {}
+  for _, l in ipairs(lines(s)) do
+    at = T.Clean(l:match("^[^;]*")):match("^SP[RW]1$") or at
+    if not at then return end
+    part[at] = (part[at] and part[at] .. "\n" or "") .. l
+  end
+  return part.SPR1, part.SPW1
+end
+
+-- which kind of paste: "SPR1", "SPW1" or nil
+function T.Kind(s)
+  local first = lines(s)[1]
+  local head = first and T.Clean(fields(first)[1])
+  if head == "SPR1" or head == "SPW1" then return head end
+end
+
+-- "1=252561,2=18723" -> {252561, 18723}; nil when empty, and nil plus true when any part is broken
+local function itemIds(s)
+  s = T.Clean(s)
+  if s == "" then return nil end
+  local ids = {}
+  for part in (s .. ","):gmatch("([^,]*),") do
+    local id = part:match("^ ?%d+=(%d+) ?$")
+    if not id then return nil, true end
+    ids[#ids + 1] = tonumber(id)
+  end
+  return ids
+end
+
+-- returns {name = {status, text, gear, bis, items, spec}}, count read, count of lines not read,
+-- count of broken item lists; nil for a wrong header
+function T.Parse(s)
+  if T.Kind(s) ~= "SPR1" then return nil end
+  local all = lines(s)
+  local results, read, bad, badItems = {}, 0, 0, 0
+  for i = 2, #all do
+    local f = fields(all[i])
+    local name, status = T.Name(f[1]), T.Clean(f[2])
+    if (#f == 3 or #f == 6 or #f == 7) and name ~= "" and STATUS[status] then
+      if not results[name] then read = read + 1 end
+      local items, broken = itemIds(f[6])
+      if broken then badItems = badItems + 1 end
+      results[name] = { status = status, text = cut(T.Clean(f[3]), 80), items = items,
+        gear = tonumber(T.Clean(f[4]):match("^%d+$")), bis = T.Clean(f[5]):match("^%d+/%d+$"),
+        spec = T.Clean(f[7]):match("^%a+$") }
+    else
+      bad = bad + 1
+    end
+  end
+  return results, read, bad, badItems
+end
+
+-- mean item level of the ids by the game's own levelOf(id); nil unless every one is known
+function T.ItemLevel(ids, levelOf)
+  if not ids or #ids == 0 then return nil end
+  local sum, unknown = 0, false
+  for _, id in ipairs(ids) do  -- ask for every id, so that all of them start loading at once
+    local level = levelOf(id)
+    if level then sum = sum + level else unknown = true end
+  end
+  if not unknown then return T.Level(sum / #ids) end
+end
+
+local ROLES = { T = true, H = true, M = true, R = true }
+
+-- {title, rows = {{role, class, spec, score, why}}, open = {T=n ...} or nil}, lines not read
+function T.ParseWeights(s)
+  if T.Kind(s) ~= "SPW1" then return nil end
+  local all = lines(s)
+  local out, bad = { title = T.Clean(fields(all[1])[2]), rows = {} }, 0
+  for i = 2, #all do
+    local f = fields(all[i])
+    if T.Clean(f[1]) == "open" then
+      out.open = { T = 0, H = 0, M = 0, R = 0 }
+      for k = 2, #f do
+        local role, n = T.Clean(f[k]):match("^([THMR])=(%d+)$")
+        if role then out.open[role] = tonumber(n) else bad = bad + 1 end
+      end
+    else
+      local role, class, spec, score = T.Clean(f[1]), T.Clean(f[2]), T.Clean(f[3]), tonumber(T.Clean(f[4]):match("^%d+$"))
+      if #f == 5 and ROLES[role] and class ~= "" and spec ~= "" and score and score <= 100 then
+        out.rows[#out.rows + 1] = { role = role, class = class, spec = spec, score = score, why = cut(T.Clean(f[5]), 60) }
+      else
+        bad = bad + 1
+      end
+    end
+  end
+  return out, bad
+end
+
+-- "BeastMastery" -> "Beast Mastery"
+function T.SpecWords(spec) return spec and (spec:gsub("(%l)(%u)", "%1 %2")) end
+
+local function key(spec) return (tostring(spec):lower():gsub(" ", "")) end
+
+-- score for a class, a spec (nil when unknown: then the best of the class) and offered roles "THD"
+-- (D is melee or ranged). A row with an open place beats a higher one without.
+-- Returns score, why, open; nil when nothing on the list fits.
+function T.Fit(weights, class, spec, roles)
+  if not (weights and class and roles) then return nil end
+  local best, bestOpen
+  for _, w in ipairs(weights.rows) do
+    local offered = (w.role == "M" or w.role == "R") and "D" or w.role
+    if w.class == class and roles:find(offered, 1, true) and (not spec or spec == "" or key(spec) == key(w.spec)) then
+      local open = not weights.open or (weights.open[w.role] or 0) > 0
+      if not best or (open and not bestOpen) or (open == bestOpen and w.score > best.score) then
+        best, bestOpen = w, open
+      end
+    end
+  end
+  if best then return best.score, best.why, bestOpen end
+end
+
+-- fit x gear percent, gear capped at 110 and counted as 80 when unknown
+local function worth(p)
+  if not p.fit then return -1 end
+  return p.fit * math.min(p.gear or 80, 110) / 100
+end
+
+-- sets fit, why, open on each {name, class, spec, roles, gear} and sorts: open places first, then worth.
+-- Nobody is left out; without weights the order stays.
+function T.Rank(players, weights)
+  for i, p in ipairs(players) do
+    p.fit, p.why, p.open = T.Fit(weights, p.class, p.spec, p.roles)
+    p.order = i
+  end
+  if weights then
+    table.sort(players, function(a, b)
+      local x, y = a.open and 1 or 0, b.open and 1 or 0
+      if x ~= y then return x > y end
+      x, y = worth(a), worth(b)
+      if x ~= y then return x > y end
+      return a.order < b.order
+    end)
+  end
+  return players
+end
+
+-- true when a ranked player surely fits no open place; false while anything about them is unknown
+function T.NoPlace(p, weights)
+  if not (weights and weights.open and p.class) or p.open or (p.roles or "") == "" then return false end
+  for _, w in ipairs(weights.rows) do
+    if w.class == p.class and (not p.spec or p.spec == "" or key(w.spec) == key(p.spec)) then return true end
+  end
+  return false
+end
+
+-- the tooltip line; nil when neither is known
+function T.Tip(gear, bis, fit)
+  local out = {}
+  if gear then out[#out + 1] = "gear " .. gear .. "%" end
+  if bis then out[#out + 1] = "BiS " .. bis end
+  if fit then out[#out + 1] = "fit " .. fit end
+  if #out > 0 then return "Slow Patrol: " .. table.concat(out, ", ") end
+end
+
+function T.Prune(results, now)
+  for name, r in pairs(results) do
+    if type(r) ~= "table" or type(r.at) ~= "number" or now - r.at > WEEK then results[name] = nil end
+  end
+end
+
+-- true / false from an item link; nil (unknown) without one
+function T.MissingEnchant(link)
+  local id, enchant = tostring(link or ""):match("item:(%d+):?(%d*)")
+  if not id then return nil end
+  return enchant == "" or tonumber(enchant) == 0
+end
+
+function T.Gear(missing, empty)
+  local out = {}
+  if missing > 0 then out[#out + 1] = missing .. (missing == 1 and " enchant missing" or " enchants missing") end
+  if empty > 0 then out[#out + 1] = empty .. (empty == 1 and " empty slot" or " empty slots") end
+  if #out == 0 then return "ok", "nothing missing" end
+  return "look", table.concat(out, ", ")
+end
+
+-- what a row says: the website's text wins, inspect fills in when it gave none
+function T.Shown(web, seen)
+  if web and web.text ~= "" then return web.status, web.text end
+  if seen and seen.text then return web and web.status == "look" and "look" or seen.status, seen.text end
+  if web then return web.status, web.status end
+  return nil, ""
+end
+
+return T

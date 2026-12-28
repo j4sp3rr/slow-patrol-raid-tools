@@ -1,0 +1,1994 @@
+-- Loot, the part everybody has: the record and its live sync, the vote pop-up, the standings, the website's text.
+-- Running loot is LootMaster.lua; nothing here needs it. Only what every raider may see is kept or shown.
+local _, ns = ...
+if setfenv and ns.RaidEnv then setfenv(1, ns.RaidEnv) end
+local L, U, Text = ns.Loot, ns.UI, ns.Text
+local T = U.T
+local V = {}  -- published as ns.LootVote at the end: a file that breaks half way is not there at all
+
+local RECORD, VOTE = "SPLOOT", "SPVOTE"
+V.RECORD, V.VOTE = RECORD, VOTE  -- the practice raid's partners speak them
+V.HAND = "SPHAND"           -- who holds which won item, on the raid channel (LootHand.lua)
+V.NIGHT = "SPNIGHT"         -- the raid night between officers (LootNight.lua), on the guild channel
+local HELLO, ASK = 15, 500  -- seconds after login; entries in one question
+local POP = 440
+local main, db            -- what SlowPatrol.lua shares; SlowPatrolDB.loot
+local queue, pumping = L.Queue(), false
+local members             -- the guild roster, read once until the game says it changed
+local partial             -- until when a list without yourself holds: after a /reload the game can give an unfinished one
+local rankNames           -- rank number -> name, read with it
+local boxes, theirs = {}, {}
+local heard, ticking = false, false
+local begged = {}         -- author -> {n, t}: up to where their entries were asked for, and when the last one came. One officer is enough
+local entryAskers             -- who asked for which entries in the last seconds: name -> {{author, from, to}}
+V.votes = {}              -- the votes this player sees, newest last; kept as db.seen
+-- /sp test (LootTest.lua): V.testing while it runs, then nothing is sent; V.fake = the pretend people and items, while the pretend record is in use
+local pops = {}           -- pop-ups by place: a vote keeps its place until it is closed
+-- a closed pop-up goes by itself: this long after the close, and this long after the winner is known
+local SHUT, AWARDED = 60, 20
+local shut = setmetatable({}, { __mode = "k" })  -- vote -> {at, won, keep}: never saved
+local closing = false
+local board               -- the standings window
+
+local function has(t, key) return type(t) == "table" and type(t[key]) == "function" end
+function V.Now() return type(GetServerTime) == "function" and GetServerTime() or time() end
+function V.Locked() return not V.fake and has(C_ChatInfo, "InChatMessagingLockdown") and C_ChatInfo.InChatMessagingLockdown() end
+
+-- ---------------------------------------------------------------- who is who
+
+function V.Me() return main.unitName("player") end
+
+-- name -> {rank, class}; nil while the game gives no roster: then nobody is an officer and nobody is called a pug
+function V.Guild()
+  if V.fake then return V.fake.guild end
+  if members and not (partial and GetTime() > partial) then return members end
+  if type(GetNumGuildMembers) ~= "function" or type(GetGuildRosterInfo) ~= "function" then return nil end
+  local n = GetNumGuildMembers()
+  if not n or n == 0 then return nil end
+  local out, short, ranks = {}, {}, {}
+  for i = 1, n do
+    local name, rankName, rank, _, _, _, _, _, _, _, class = GetGuildRosterInfo(i)  -- the notes are not read
+    name, rankName = main.plain(name), main.plain(rankName)
+    if type(rankName) == "string" and type(main.plain(rank)) == "number" then ranks[main.plain(rank)] = rankName end
+    if name then
+      local m = { rank = main.plain(rank), class = main.plain(class) }
+      out[Text.Name(name)] = m
+      short[Text.Name((name:gsub("%-[^%-]*$", "")))] = m  -- in case the roster names carry a realm
+    end
+  end
+  for name, m in pairs(short) do out[name] = out[name] or m end
+  members, rankNames, partial = out, ranks, not out[V.Me() or ""] and GetTime() + 5 or nil
+  return out
+end
+
+-- rank number -> name, as the game gives them
+function V.Ranks() return V.Guild() and rankNames or nil end
+
+-- In a boss fight no answer and no announcement gets through: an open vote stands still, and has at least a few seconds left afterwards.
+-- Every client does this for itself, from the same lock
+V.LOCK = "Boss fight: chat is blocked. Votes are paused and go on after it."
+V.TOUR = "Not during the tour: nothing is sent"
+-- true while the tour runs, and then the callout says what the click would have done. False while what really comes in is handled
+function V.Tour(would)
+  if not (V.testing and V.fake) then return false end
+  U.Try(V.test, "Clicked", would)
+  return true
+end
+local AFTER = 15
+function V.Hold(vote)
+  local now = GetTime()
+  local last = vote.looked or now
+  if last > now or now - last > 5 then last = now end  -- kept from before a /reload
+  vote.looked = now
+  if V.Locked() then
+    vote.ends, vote.till, vote.held = vote.ends + now - last, vote.till + now - last, true
+  elseif vote.held then
+    vote.held = nil
+    if vote.ends < now + AFTER then vote.ends, vote.till = now + AFTER, V.Now() + AFTER end
+  end
+end
+
+function V.InGuild() return V.fake and true or type(IsInGuild) == "function" and IsInGuild() and true or false end
+function V.InRaid() return V.fake and true or IsInRaid() and true or false end
+
+-- the name in `set` that a sender of a message stands for: "First Last", "First-Last", either with a realm behind it
+function V.Resolve(sender, set)
+  if not (sender and set) then return nil end
+  local a = Text.Name(sender)
+  if set[a] then return a end
+  local b = Text.Name((sender:gsub("%-[^%-]*$", "")))
+  if set[b] then return b end
+end
+
+function V.SiteSecs() return (db.settings or {}).secs or L.SECS end
+
+-- how long a vote runs: a number typed in Options or in Raid control; empty: the website's.
+-- Kept while it is typed: a click on Put up does not take the cursor out of a field, and Enter is not needed
+V.LEAST, V.MOST = 10, 300
+function V.SecsField(parent, changed)
+  local e = U.Field(parent)
+  local function own() return tostring(SlowPatrolDB.voteSecs or V.SiteSecs()) end
+  function e:Paint()
+    if not self.typing then self:SetText(own()) end
+  end
+  local function leave(self)
+    self.typing, self.bad = nil, nil
+    self:Paint()
+    changed()
+  end
+  e:SetMaxLetters(3)
+  U.On(e, "OnEditFocusGained", function(self) self.typing = true end)
+  U.On(e, "OnTextChanged", function(self, typed)
+    if not typed then return end
+    self.typing = true
+    local words = self:GetText():match("^%s*(.-)%s*$")
+    local n = words:match("^%d+$") and tonumber(words)
+    local ok = words == "" or n and n >= V.LEAST and n <= V.MOST
+    self.bad = not ok and ("! %d to %d seconds"):format(V.LEAST, V.MOST) or nil
+    if ok then SlowPatrolDB.voteSecs = n or nil end
+    changed()
+  end)
+  U.On(e, "OnEditFocusLost", leave)
+  U.On(e, "OnEnterPressed", function(self) self:ClearFocus() end)
+  U.On(e, "OnEscapePressed", function(self) self:ClearFocus() end)
+  return e
+end
+
+function V.Settings()  -- voteSecs: this officer's own choice, else the website's
+  local s = db.settings or {}
+  return { base = s.base or L.BASE, secs = not V.testing and SlowPatrolDB.voteSecs or s.secs or L.SECS, pug = s.pug, tiers = s.tiers or L.TIERS, slots = s.slots, items = s.items,
+    alts = s.alts or {}, ranks = s.ranks or { [0] = true, [1] = true }, ep = s.ep or { start = 50, every = 15, tick = 10, boss = 20 },
+    nights = s.nights or {}, recipe = s.recipe or L.RECIPE, rules = s.rules or {}, de = s.de or {} }
+end
+
+function V.Officer(name)
+  local g = V.InGuild() and V.Guild()
+  local m = g and name and g[name]
+  return m and V.Settings().ranks[m.rank] and true or false
+end
+
+-- name -> {unit, class} of your group, yourself included
+function V.Group()
+  if V.fake then return V.fake.group end
+  local out = {}
+  for _, unit in ipairs(main.groupUnits()) do
+    local name = main.unitName(unit)
+    if name then out[name] = { class = main.plain(select(2, UnitClass(unit))) } end
+  end
+  return out
+end
+
+-- at least half of the people in the raid are on the guild list; no list: no
+function V.GuildRaid()
+  if V.fake then return true end
+  local guild = V.InGuild() and V.Guild()
+  if not guild then return false end
+  local all, ours = #main.groupUnits(), 0
+  for name in pairs(V.Group()) do
+    if guild[name] then ours = ours + 1 end
+  end
+  return all > 0 and 2 * ours >= all
+end
+
+function V.Class(name)
+  local g, m = V.Guild(), V.Group()[name]
+  return m and m.class or g and g[name] and g[name].class
+end
+
+function V.Color(name, class)
+  class = class or V.Class(name)
+  local c = class and C_ClassColor.GetClassColor(class)
+  return c and ("|cff%02x%02x%02x%s|r"):format(c.r * 255, c.g * 255, c.b * 255, name) or name
+end
+
+-- ---------------------------------------------------------------- items
+
+function V.EquipLoc(id)
+  if V.fake and V.fake.loc[id] then return V.fake.loc[id] end
+  if has(C_Item, "GetItemInfoInstant") then return (select(4, C_Item.GetItemInfoInstant(id))) end
+end
+
+-- the game's name of an item; "item 123" while it has none
+local names = {}  -- the game may forget an item's name again: what it has said once is kept
+function V.ItemName(id)
+  if V.fake and V.fake.items[id] then return V.fake.items[id] end
+  local name = has(C_Item, "GetItemInfo") and main.plain((C_Item.GetItemInfo(id)))
+  if name and name ~= "" then names[id] = name end  -- "": the game is still fetching it
+  if names[id] then return names[id] end
+  if has(C_Item, "RequestLoadItemDataByID") then C_Item.RequestLoadItemDataByID(id) end
+  return "item " .. id
+end
+
+-- the game's own icon of an item; a question mark until the game knows it (GET_ITEM_INFO_RECEIVED paints again)
+function V.Icon(id)
+  local icon = not V.fake and has(C_Item, "GetItemIconByID") and main.plain(C_Item.GetItemIconByID(id)) or nil
+  return icon or "Interface\\Icons\\INV_Misc_QuestionMark"
+end
+
+-- {id, loc, class, sub (the game's numbers for the type), tname}
+function V.Info(id)
+  local out = { id = id, loc = V.EquipLoc(id) }
+  if not V.fake and has(C_Item, "GetItemInfoInstant") then
+    local ok, _, _, tname, _, _, class, sub = pcall(C_Item.GetItemInfoInstant, id)
+    if ok then out.tname, out.class, out.sub = main.plain(tname), main.plain(class), main.plain(sub) end
+  end
+  return out
+end
+
+-- the profession's number when the item is a recipe of one (item class 9; subclass 0 is a book), else nil
+function V.Recipe(id)
+  if V.fake then return V.fake.recipe and V.fake.recipe[id] end
+  local it = V.Info(id)
+  if it.class == 9 and it.sub and L.PROFESSIONS[it.sub] then return it.sub end
+end
+
+-- ---------------------------------------------------------------- what the player's own game says about an item
+
+local function isRed(c)
+  if type(c) ~= "table" then return nil end
+  local r, g, b = main.plain(c.r), main.plain(c.g), main.plain(c.b)
+  if type(r) ~= "number" or type(g) ~= "number" or type(b) ~= "number" then return nil end
+  return r > 0.9 and g < 0.2 and b < 0.2
+end
+
+-- the tooltip's lines: {text, red, redRight}; empty while the game has none
+function V.Lines(item)
+  local out = {}
+  if V.fake or not has(C_TooltipInfo, "GetHyperlink") then return out end
+  local ok, tip = pcall(C_TooltipInfo.GetHyperlink, "item:" .. item)
+  for _, line in ipairs(ok and tip and tip.lines or {}) do
+    local text = main.plain(line.leftText)
+    if type(text) == "string" then
+      out[#out + 1] = { text = (text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")), red = isRed(line.leftColor), redRight = isRed(line.rightColor) }
+    end
+  end
+  return out
+end
+
+-- a recipe's tooltip also holds that of what it makes, from the "Use:" line on: those requirements are not the recipe's
+local function ownLines(item)
+  local all = V.Lines(item)
+  if not V.Recipe(item) then return all end
+  local use = type(ITEM_SPELL_TRIGGER_ONUSE) == "string" and ITEM_SPELL_TRIGGER_ONUSE or "Use:"
+  local out = {}
+  for _, l in ipairs(all) do
+    if l.text:sub(1, #use) == use then break end
+    out[#out + 1] = l
+  end
+  return out
+end
+
+-- the game's text with %s and %d -> a pattern
+local function pattern(format)
+  if type(format) ~= "string" then return nil end
+  return "^" .. format:gsub("%p", "%%%0"):gsub("%%%%s", "(.+)"):gsub("%%%%d", "(%%d+)") .. "$"
+end
+
+-- what the recipe asks for: profession (the game's word), skill, and whether the game marks that line as not met
+function V.Requirement(item)
+  local p = pattern(ITEM_MIN_SKILL)
+  if not p then return nil end
+  for _, l in ipairs(ownLines(item)) do
+    local name, need = l.text:match(p)
+    if name then return name, tonumber(need), l.red end
+  end
+end
+
+-- has the profession (nil: cannot be told), own skill
+local function skill(name)
+  if type(GetNumSkillLines) == "function" and type(GetSkillLineInfo) == "function" then
+    local n, closed = main.plain(GetNumSkillLines()) or 0, false
+    for i = 1, n do
+      local ok, word, header, open, rank = pcall(GetSkillLineInfo, i)
+      word, header = ok and main.plain(word), ok and main.plain(header)
+      if header and header ~= 0 then closed = closed or not main.plain(open)  -- a folded group hides its lines
+      elseif word == name then return true, main.plain(rank) end
+    end
+    if n > 0 and not closed then return false end
+  elseif type(GetProfessions) == "function" and type(GetProfessionInfo) == "function" then
+    local got = { pcall(GetProfessions) }
+    if not got[1] then return nil end
+    for k = 2, 8 do
+      if got[k] then
+        local ok, word, _, rank = pcall(GetProfessionInfo, got[k])
+        if ok and main.plain(word) == name then return true, main.plain(rank) end
+      end
+    end
+    return false
+  end
+end
+
+local function recipeFacts(item, sub)
+  local prof, need, red = V.Requirement(item)
+  local f = { prof = prof or L.PROFESSIONS[sub], need = need, red = red }
+  local all = V.Lines(item)
+  if #all == 0 and has(C_Item, "RequestLoadItemDataByID") then C_Item.RequestLoadItemDataByID(item) end
+  local known = type(ITEM_SPELL_KNOWN) == "string" and ITEM_SPELL_KNOWN or "Already known"
+  for _, l in ipairs(all) do
+    if l.text == known then f.known = true end
+  end
+  if prof then f.has, f.have = skill(prof) end
+  local want, min = pattern(ITEM_REQ_SKILL), pattern(ITEM_MIN_SKILL)
+  for _, l in ipairs(want and prof and ownLines(item) or {}) do
+    local word = l.text:match(want)
+    -- only a specialisation of this profession: "Requires %s" is also how levels and reputations read
+    if word and l.red and word ~= prof and word:find(prof, 1, true) and not (min and l.text:match(min)) then f.spec = word end
+  end
+  return f
+end
+
+-- true when the item's own "Classes:" line names classes and `class` is none of them. An unread line or word: false
+function V.Excludes(item, class)
+  if V.fake or not class or type(ITEM_CLASSES_ALLOWED) ~= "string" then return false end
+  local token = {}  -- class word, either form -> class
+  for _, words in pairs({ m = LOCALIZED_CLASS_NAMES_MALE, f = LOCALIZED_CLASS_NAMES_FEMALE }) do
+    for c, word in pairs(words) do token[word] = c end
+  end
+  local p = pattern(ITEM_CLASSES_ALLOWED)
+  for _, l in ipairs(ownLines(item)) do
+    local list = l.text:match(p)
+    if list then
+      for word in list:gmatch("[^,]+") do
+        local c = token[word:match("^%s*(.-)%s*$")]
+        if not c or c == class then return false end
+      end
+      return true
+    end
+  end
+  return false
+end
+
+-- this player against a vote's item: {code, have, need, prof, spec, never (the officers say never leave out)}; code nil: nothing to say
+function V.Judge(item)
+  if V.fake then return V.fake.judge and V.fake.judge(item) or {} end
+  local mine = main.plain(select(2, UnitClass("player")))
+  local sub, c = V.Recipe(item), {}
+  if sub then
+    local f = recipeFacts(item, sub)
+    c = { code = L.CheckRecipe(f), need = f.need, have = f.have, prof = f.prof, spec = f.spec }
+  end
+  local rule = L.Rule(V.Settings().rules, V.Info(item), mine)
+  if rule == "always" then c.code = "set"
+  elseif rule == "never" then
+    c.never = true
+    if L.LEFT[c.code] then c.code = "unknown" end
+  elseif V.Excludes(item, mine) then
+    c.code = SlowPatrolDB.autopass == false and "off" or "class"
+  end
+  return c
+end
+
+-- the game colours a requirement red on this player's own tooltip: a warning, never a block
+function V.Marked(item)
+  if V.Recipe(item) then return false end
+  for _, l in ipairs(V.Lines(item)) do
+    if l.red or l.redRight then return true end
+  end
+  return false
+end
+
+-- ---------------------------------------------------------------- sending
+
+local TRIES, WHISPER_TRIES = 20, 4
+
+-- the settings can wait until the fight is over
+local function fighting()
+  return type(IsEncounterInProgress) == "function" and main.plain(IsEncounterInProgress()) and true or InCombatLockdown() and true or false
+end
+
+local function pump()
+  if not queue.items[1] then pumping = false return end
+  pumping = true
+  local wait = 0.2
+  local item = queue:peek(GetTime())
+  if item and item.calm and fighting() then  -- behind the others, so that it holds up nothing
+    table.remove(queue.items, 1)
+    queue:push(item, nil, true)
+    item = nil
+  end
+  if item and not V.testing and not V.Locked() then  -- locked chat, or a test: it waits
+    local ok = true
+    if item.channel == "RAID" and not IsInRaid() then
+      ok = true  -- nobody left to tell
+    elseif item.chat then
+      ok = pcall(C_ChatInfo.SendChatMessage, item.text, item.channel)
+    else
+      local went, result = pcall(C_ChatInfo.SendAddonMessage, item.prefix, item.text, item.channel, item.target)
+      result = main.plain(result)
+      ok = went and (result == nil or result == true or result == 0)
+    end
+    item.tries = (item.tries or 0) + 1
+    if ok then
+      queue:sent(GetTime())
+    elseif item.channel == "WHISPER" and item.tries >= WHISPER_TRIES then  -- gone: the rest for that player too
+      queue:drop(function(x) return x.channel == "WHISPER" and x.target == item.target end)
+    elseif item.tries >= TRIES then
+      queue:sent(GetTime())
+    else
+      wait = 1.5
+    end
+  end
+  C_Timer.After(wait, pump)
+end
+
+local function send(item, key)
+  queue:push(item, key, item.prefix == RECORD)
+  if not pumping then pump() end
+end
+
+function V.Send(prefix, text, channel, target, key)
+  if V.fake then return V.fake.send(text, target) end
+  if V.testing then V.missed = true return end  -- an answer to the others that waits until the test is over
+  if has(C_ChatInfo, "SendAddonMessage") then send({ prefix = prefix, text = text, channel = channel, target = target }, key) end
+end
+
+function V.Say(text, channel)
+  if V.fake then return V.fake.say(text, channel) end
+  if V.testing then return end
+  if has(C_ChatInfo, "SendChatMessage") then send({ chat = true, text = text, channel = channel or "RAID" }) end
+end
+
+function V.Hush() queue.items = {} end  -- what was not sent yet is never sent
+
+-- a roll of this player
+function V.Dice(range)
+  if V.fake then return V.fake.dice(range) end
+  if type(RandomRoll) == "function" then RandomRoll(1, range) end
+end
+
+-- ---------------------------------------------------------------- what the loot part needs of the game
+
+local NEEDS = {  -- function, the parts that need it, what does not work without it
+  { "C_ChatInfo.SendAddonMessage", "put night", "votes, awards and points do not reach the others" },
+  { "C_ChatInfo.RegisterAddonMessagePrefix", "put", "nothing comes in from the others" },
+  { "C_ChatInfo.SendChatMessage", "put", "nothing is announced in raid chat" },
+  { "IsInGuild", "put night", "nobody is known to be in the guild" },
+  { "GetNumGuildMembers", "put night", "nobody is known to be an officer" },
+  { "GetGuildRosterInfo", "put night", "nobody is known to be an officer" },
+  { "GetRaidRosterInfo", "night", "a raid night cannot be counted" },
+  { "IsInInstance", "auto", "a raid night does not start by itself" },
+  { "RandomRoll", "roll", "you type /roll yourself" },
+  { "C_Item.GetItemInfoInstant", "price", "type the price in GP behind each item" },
+  { "GetNumLootItems", "loot", "the loot window is not listed: shift-click the items" },
+  { "GetLootSlotLink", "loot", "the loot window is not listed: shift-click the items" },
+  { "GetLootSlotInfo", "loot", "the loot window is not listed: shift-click the items" },
+  { "hooksecurefunc", "link", "shift-click does not fill the item field: use /sp loot" },
+}
+
+local function there(path)
+  local x = _G
+  for part in path:gmatch("[^%.]+") do x = type(x) == "table" and x[part] or nil end
+  return type(x) == "function"
+end
+
+-- why a part cannot work in this client, or nil
+function V.Lacks(part)
+  for _, n in ipairs(NEEDS) do
+    if (" " .. n[2] .. " "):find(" " .. part .. " ", 1, true) and not there(n[1]) then return "Not possible in this game version: " .. n[1] .. " is missing" end
+  end
+end
+
+-- what /sp check says, one line each
+function V.CheckLines()
+  local out = {}
+  for _, n in ipairs(NEEDS) do
+    if not there(n[1]) then out[#out + 1] = "missing " .. n[1] .. ": " .. n[3] end
+  end
+  for _, event in ipairs(V.refused or {}) do out[#out + 1] = "the game does not know the event " .. event end
+  if #out == 0 then out[1] = "Everything the loot part needs is there." end
+  return out
+end
+
+-- /sp check
+function V.Check()
+  for _, line in ipairs(V.CheckLines()) do print("SlowPatrol: " .. line) end
+end
+
+-- ---------------------------------------------------------------- the record
+
+function V.Entries() return db.entries end
+
+-- kept until the record or the settings change: adding up hundreds of lines for every name in a window made the game stutter
+local points = {}
+function V.Standings()
+  local s = V.Settings()
+  local alts = db.settings and db.settings.alts
+  if points.entries ~= db.entries or points.base ~= s.base or points.alts ~= alts then
+    points = { entries = db.entries, base = s.base, alts = alts, out = L.Standings(db.entries, s.base, s.alts) }
+  end
+  return points.out
+end
+
+local function changed()
+  if V.testing and not V.fake then return end  -- the windows show the test
+  V.PaintStandings()
+  V.PaintVotes()
+  U.Try(V.master, "Paint")
+  U.Try(V.hub, "Paint")
+end
+
+local function store(e)
+  if db.entries[e.id] then return false end
+  db.entries[e.id] = e
+  points = {}
+  return true
+end
+
+-- The settings (prices, tiers, alts, officer ranks, EP) go from officer to addon like the entries: V says which copy one has, G asks for it, P is a
+-- part of it. The website's time of copying is the version; the sum tells whether it came whole, and whether a newer copy says anything new.
+local KINDS = { base = true, timer = true, pug = true, ranks = true, tier = true, price = true, item = true, alt = true, ep = true, night = true }
+local setBoxes, asked, askers = {}, nil, nil
+-- Passed on as "base;<line>": an addon before 1.16.0 keeps such a line with its copy (so the sum matches, and it passes it on) but reads
+-- nothing from it. "crafter" and "rankgroup" are never passed on
+local WRAPPED = { rule = true, recipe = true, de = true }
+local LINE = 200  -- bytes of a passed line; a longer list of names goes over several
+
+-- -1: none that can be passed on; 0: from a website that does not name the time
+local function version() return db.settings and db.settings.lines and (db.settings.v or 0) or -1 end
+
+local function sum(lines)
+  local h = 7
+  for c in table.concat(lines, "\n"):gmatch(".") do h = (h * 31 + c:byte()) % 2147483647 end
+  return h
+end
+
+-- the loot part of the website's text -> settings, entries, lines not read
+local function readText(loot)
+  -- Loot.lua does not know these two: ep;<start>;<every>;<tick>;<boss> and night;<key>;<start>;<end>
+  local kept, own, ep, nights = {}, {}, nil, {}
+  for line in (loot .. "\n"):gmatch("(.-)\n") do
+    if WRAPPED[line:match("^base;(%l+);") or ""] then line = line:sub(6) end
+    local kind = line:match("^(%l+);") or ""
+    if KINDS[kind] then own[#own + 1] = line
+    elseif kind == "de" then
+      local now
+      for name in line:sub(4):gmatch("[^,]+") do
+        if now and #now + #name < LINE then now = now .. "," .. name
+        else
+          if now then own[#own + 1] = now end
+          now = "base;de;" .. name
+        end
+      end
+      own[#own + 1] = now
+    elseif WRAPPED[kind] then own[#own + 1] = "base;" .. line end
+    local start, every, tick_, boss = line:match("^ep;(%d+);(%d+);(%d+);(%d+)$")
+    local key, from, to = line:match("^night;([^;| ]+);(%d+);(%d+)$")
+    if start and tonumber(every) > 0 then
+      ep = { start = tonumber(start), every = tonumber(every), tick = tonumber(tick_), boss = tonumber(boss) }
+    elseif key and tonumber(to) > tonumber(from) then
+      nights[#nights + 1] = { key = key, start = tonumber(from), stop = tonumber(to) }
+    else
+      kept[#kept + 1] = line
+    end
+  end
+  local set, entries, bad = L.ReadPaste(table.concat(kept, "\n"))
+  set.ep, set.nights, set.lines, set.v = ep, nights, own, tonumber(loot:match("^%s*SPL1;%d+;(%d+)")) or 0
+  -- apart from the settings: an incoming copy replaces those, and these belong to the officer who pasted them
+  local crafters, groups = set.crafters, set.rankgroup
+  set.crafters, set.rankgroup = nil, nil
+  return set, entries, bad, crafters, groups
+end
+
+local function sendSettings(text, channel, target, key)
+  if V.fake or V.testing then return V.Send(RECORD, text, channel, target, key) end
+  if has(C_ChatInfo, "SendAddonMessage") then send({ prefix = RECORD, text = text, channel = channel, target = target, calm = true }, key) end
+end
+
+local function offer(channel, target)
+  sendSettings(("V %d %d"):format(version(), version() >= 0 and sum(db.settings.lines) or 0), channel, target, "V" .. channel .. (target or ""))
+end
+
+local function pass(channel, target)
+  local lines = db.settings.lines
+  local parts = L.Chunks((" "):rep(40), lines, "\t")  -- 40: room for the words in front
+  for i, p in ipairs(parts) do
+    sendSettings(("P %d %d %d/%d %s"):format(version(), sum(lines), i, #parts, p:sub(41)), channel, target)
+  end
+end
+
+-- asks an officer for his copy, and twice more when it does not arrive whole
+local function want(v, sender, tries)
+  asked = { v = v, at = GetTime() }
+  local mine = asked
+  if tries > 0 then sendSettings("G " .. v, "WHISPER", sender, "G") end
+  local function check()
+    if asked ~= mine or version() >= v then return end
+    if GetTime() - mine.at < 20 then return C_Timer.After(10, check) end  -- still coming in
+    if tries < 3 then want(v, sender, tries + 1) else asked = nil end
+  end
+  C_Timer.After(20, check)
+end
+
+-- true when the message was about the settings. officer: whether it came from one
+local function settings(text, channel, sender, officer)
+  local v, h = text:match("^V (%-?%d+) (%d+)$")
+  if v then
+    v, h = tonumber(v), tonumber(h)
+    if officer and v > version() then
+      if version() >= 0 and h == sum(db.settings.lines) then
+        db.settings.v = v
+      elseif not (asked and asked.v >= v) then  -- one officer is enough
+        want(v, sender, 1)
+      end
+    elseif channel == "GUILD" and v < version() and V.Officer(V.Me()) then
+      offer("WHISPER", sender)
+    end
+    return true
+  end
+  if text:match("^G %-?%d+$") then
+    if not V.Officer(V.Me()) or version() < 0 then return true end
+    if askers then askers[sender] = true return true end
+    askers = { [sender] = true }
+    C_Timer.After(3, function()  -- several at once get it on the guild channel, one time
+      local first = next(askers)
+      local more = next(askers, first)
+      askers = nil
+      if version() < 0 then return end
+      if more then pass("GUILD") else pass("WHISPER", first) end
+    end)
+    return true
+  end
+  local pv, ph, i, n, part = text:match("^P (%d+) (%d+) (%d+)/(%d+) (.+)$")
+  if not pv then return false end
+  pv, ph, i, n = tonumber(pv), tonumber(ph), tonumber(i), tonumber(n)
+  if not officer or pv <= version() or i < 1 or i > n or n > 200 then return true end
+  if asked and asked.v >= pv then asked.at = GetTime() else want(pv, sender, 0) end
+  local box = setBoxes[sender]
+  if not box or box.v ~= pv or box.sum ~= ph or box.n ~= n then
+    box = { v = pv, sum = ph, n = n, parts = {} }
+    setBoxes[sender] = box
+  end
+  box.parts[i] = part
+  for k = 1, n do
+    if not box.parts[k] then return true end
+  end
+  setBoxes[sender], asked = nil, nil
+  local set = readText("SPL1;0;" .. pv .. "\n" .. table.concat(box.parts, "\t"):gsub("\t", "\n"))
+  if sum(set.lines) == ph then
+    db.settings = set
+    changed()
+  end
+  return true
+end
+
+local function sendHave(channel, target)
+  if not V.InGuild() then return end
+  offer(channel, target)
+  for i, text in ipairs(L.Have(L.Frontier(db.entries))) do V.Send(RECORD, text, channel, target, "H" .. i .. (target or "")) end
+end
+
+-- new entries of this character: numbered, kept, and told to the guild. An entry may bring its own time
+function V.CreateAll(list)
+  local me = V.Me()
+  local nr = math.max(L.NextSeq(db.entries, me), (not V.fake and theirs[me] or 0) + 1)  -- never a number the others already have from a file this game lost
+  for i, e in ipairs(list) do
+    e.id, e.t = me .. ":" .. nr + i - 1, e.t or V.Now()
+    store(e)
+    for _, text in ipairs(L.EntryMessages(e)) do V.Send(RECORD, text, "GUILD") end
+  end
+  sendHave("GUILD")
+  changed()
+end
+
+function V.Create(e)
+  V.CreateAll({ e })
+  return e
+end
+
+-- true while an officer has entries this copy has not
+function V.Behind() return #L.Missing(L.Frontier(db.entries), theirs) > 0 end
+
+-- why a priority shown now would be wrong, or nil
+function V.Late() return not next(db.entries) and "points not in yet" or V.Behind() and "points still coming in" or nil end
+
+-- what several asked for goes out once, on the guild channel; what one asked for as a whisper. A whole raid that starts with nothing is one telling
+local function tellEntries()
+  local wanted = entryAskers
+  entryAskers = nil
+  for author, who in pairs(wanted or {}) do
+    local first = next(who)
+    local many, from, to = next(who, first), math.huge, 0
+    for _, r in pairs(who) do from, to = math.min(from, r[1]), math.max(to, r[2]) end
+    for n = from, to do
+      local e = db.entries[author .. ":" .. n]
+      for _, part in ipairs(e and L.EntryMessages(e) or {}) do V.Send(RECORD, part, many and "GUILD" or "WHISPER", not many and first or nil) end
+    end
+  end
+end
+
+-- the record travels on the guild channel and by whisper between guild members, never to a raid
+local function record(text, channel, sender)
+  if channel ~= "GUILD" and channel ~= "WHISPER" or not V.InGuild() then return end
+  local from, me = V.Resolve(sender, V.Guild()), V.Me()
+  if not from or from == me then return end
+  local have = L.ReadHave(text)
+  if have then
+    if V.Officer(from) then
+      heard = true
+      for a, n in pairs(have) do theirs[a] = math.max(theirs[a] or 0, n) end
+      for _, m in ipairs(L.Missing(L.Frontier(db.entries), have)) do
+        local b, from_ = begged[m[1]], m[2]
+        if b and GetTime() - b.t < 30 then from_ = math.max(from_, b.n + 1) end  -- the rest is on its way
+        if from_ <= m[3] then
+          begged[m[1]] = { n = m[3], t = GetTime() }
+          V.Send(RECORD, ("Q %s %d %d"):format(m[1], from_, m[3]), "WHISPER", sender, "Q" .. m[1])
+        end
+      end
+    end
+    if channel == "GUILD" and V.Officer(me) and #L.Missing(have, L.Frontier(db.entries)) > 0 then sendHave("WHISPER", sender) end
+    return V.PaintStandings()
+  end
+  local author, a, b = text:match("^Q (.+) (%d+) (%d+)$")
+  if author then
+    if not V.Officer(me) then return end
+    if not entryAskers then
+      entryAskers = {}
+      C_Timer.After(3, tellEntries)
+    end
+    entryAskers[author] = entryAskers[author] or {}
+    entryAskers[author][sender] = { tonumber(a), math.min(tonumber(b), tonumber(a) + ASK - 1) }
+    return
+  end
+  if settings(text, channel, sender, V.Officer(from)) or not V.Officer(from) then return end
+  local e = L.Collect(boxes, sender, text)
+  local b = e and begged[L.Seq(e.id) or ""]
+  if b then b.t = GetTime() end
+  if e and store(e) then
+    U.Try(V.master, "Stored", e)
+    U.Try(V.night, "Stored", e)
+    changed()
+  end
+end
+
+-- ---------------------------------------------------------------- windows
+
+-- popup: a list or a question; Escape closes it before any window
+-- popup false: Escape never closes it, and it never holds up the game menu
+function V.Window(name, key, strata, x, y, at, popup)
+  local w = U.Window(name, SlowPatrolDB, key, strata, at or "TOPLEFT", x, y)
+  w:Hide()
+  -- what a raid still needs of you stays: the votes, the loot window, the trade strip and "Your loot"
+  if popup ~= false and not (key == "lootWindow" or key == "lootTrade" or key == "lootWon" or key:match("^lootVote%d")) then U.Escape(w, popup) end
+  w.head = U.Text(w, T.title, T.head, false, true)
+  w.head:SetPoint("TOPLEFT", T.pad, -11)
+  w.head:SetText("SlowPatrol")
+  w.sub = U.Text(w, T.body, T.label)
+  w.sub:SetPoint("TOPLEFT", T.pad + U.Width("SlowPatrol", T.title, true) + 12, -13)
+  w.close = U.Close(w, function() U.Shut(w) end)
+  w.close:SetSize(24, 24)
+  return w
+end
+
+function V.Title(w, words) w.sub:SetText((V.testing and "Learn \194\183 " or "") .. words) end
+
+-- ---------------------------------------------------------------- the vote pop-up
+
+local function myCost(vote, tier)
+  local set, loc, class = V.Settings(), V.EquipLoc(vote.item), V.Class(V.Me())
+  local price = vote.price
+  if class == "HUNTER" and L.SlotOf(loc) == "ranged" then price = L.Price(set, vote.item, loc, class) end
+  return L.Cost(price, tier.pct)
+end
+
+local function left(vote) return math.max(0, math.ceil(vote.ends - GetTime() - 0.01)) end
+V.Left = left
+V.MyCost = myCost
+
+-- the answers of a vote as its result has them: {name, word, pr, roll}
+function V.Rows(vote)
+  local out = {}
+  for i, r in ipairs(vote.rows or {}) do
+    local t = L.Tier(vote.tiers, r.tier)
+    local word = t and t.label or r.tier == "pass" and "Pass" or r.tier == "ms" and "main spec (pug)" or r.tier == "os" and "off spec (pug)"
+      or "tier not chosen"
+    out[i] = { name = r.name, word = word, pr = r.pr, roll = r.roll }
+  end
+  return out
+end
+
+-- ---------------------------------------------------------------- the Votes window: one card per vote
+
+local CARD, HEAD, FOOT, MOST, BAR = 100, 36, 24, 6, 18
+local vw                  -- the window; pops[i] is the card at place i from the top, shown while the place is in use
+local count = 0           -- places in use
+local render              -- paints the window
+
+local fit = U.Fit
+
+local function myRow(vote)
+  local me = V.Me()
+  for _, r in ipairs(vote.rows or {}) do
+    if r.name == me then return r end
+  end
+end
+
+local OUT = {
+  known = function() return "you know this recipe" end,
+  low = function(c) return ("needs %s %d, yours is %s"):format(c.prof or "a profession", c.need or 0, tostring(c.have or "lower")) end,
+  none = function(c) return ("needs %s"):format(c.prof or "a profession") end,
+  spec = function(c) return ("needs %s"):format(c.spec or "a specialisation") end,
+  class = function() return "not for your class" end,
+  set = function() return "set by the officers" end,
+}
+
+-- only Pass and "This is incorrect": left out, or an item of other classes for somebody who answers by hand (/sp autopass off)
+function V.Barred(vote)
+  local c = vote.check
+  return (vote.out or vote.k and not vote.let and c and c.code == "off") and true or false
+end
+
+-- where this player stands with a vote: words, colour; true: no room for the slot before them
+local function standing(vote)
+  local c, t = vote.check or {}, vote.mine and L.Tier(vote.tiers, vote.mine)
+  local mine = myRow(vote)
+  local roll = mine and mine.roll and " \194\183 you rolled " .. mine.roll or ""
+  if vote.reply == "no" then return "not added", T.amber end
+  if vote.added then
+    local a = L.Tier(vote.tiers, vote.added)
+    return "the loot master added you: " .. (a and a.label or vote.added) .. roll, T.green
+  end
+  if V.Barred(vote) then
+    if vote.asked and not vote.winner then
+      return vote.closed and "your request is still open" or "asked the loot master: stays open until the item is given out", T.amber, not vote.closed
+    end
+    local reason = OUT[vote.out or "class"](c)
+    if not (vote.out or vote.mine) then return reason .. ": you have not answered yet", T.amber, true end  -- /sp autopass off: nothing was passed
+    return "passed for you: " .. reason, T.amber
+  end
+  if vote.auto and vote.mine == "pass" then return "passed for you: you cannot use this", T.amber end
+  local words, hex = "you have not answered yet", T.amber
+  if vote.mine then words, hex = "your answer: " .. (t and t.label or "Pass") .. roll, T.label end
+  if not vote.closed then  -- what this player's own game says, last: it is the first to be cut
+    if vote.tiers[1].key == "need" then
+      local own = vote.k and not c.never and (c.code == "can" and "you can learn it" or c.code == "unknown" and (c.prof or "profession") .. " not checked")
+      if own then return (vote.mine and words or "not answered yet") .. " \194\183 " .. own, hex, true end
+    elseif V.Marked(vote.item) then
+      return (vote.mine and words or "not answered yet") .. " \194\183 marked unusable by the game", hex, true
+    end
+  end
+  return words, hex
+end
+
+local function mayShut(vote)
+  if V.testing or not vote.closed then return end
+  local s = shut[vote]
+  if not s then
+    s = { at = GetTime() + SHUT }
+    shut[vote] = s
+  end
+  if vote.winner and not s.won then s.won, s.at = true, GetTime() + AWARDED end
+  return s
+end
+
+local function countdown(s)
+  local left_ = math.max(0, math.ceil(s.at - GetTime() - 0.01))
+  return (s.keep or left_ > AWARDED) and "" or "goes in " .. left_ .. "s"
+end
+
+local TIMEW = 84
+local function paintTime(w)
+  local vote = w.vote
+  local s = vote.closed and 0 or left(vote)
+  w.fill:SetWidth(math.max(1, POP * s / math.max(1, vote.secs)))
+  if s == 0 then w.fill:Hide() else w.fill:Show() end
+  local paused = not vote.closed and V.Locked()
+  w.time:SetText(vote.closed and "closed" or paused and "paused" or s .. "s")
+  U.Ink(w.time, paused and T.amber or T.head)
+  local d = shut[vote]
+  w.under:SetText(paused and s .. "s left" or d and countdown(d) or "")
+end
+
+-- the two lines of a card whose vote has a winner: who won, then who else wanted it
+local function outcome(vote, wide)
+  local win, me = vote.winner, V.Me()
+  local t, has_it = L.Tier(vote.tiers, win.tier), nil
+  local rows, top, tie, also, passed = V.Rows(vote), nil, nil, {}, 0
+  for _, r in ipairs(rows) do
+    if r.name == win.name then top = r end
+  end
+  for _, r in ipairs(rows) do
+    if r.name ~= win.name then
+      if top and not tie and r.word == top.word and r.pr and r.pr == top.pr and r.roll and top.roll and top.roll > r.roll then tie = r end
+      if r.word == "Pass" then passed = passed + 1 else also[#also + 1] = { r.name == me and "you" or r.name, r.word, r.name } end
+    end
+  end
+  local one = "Winner " .. win.name .. (t and (" \194\183 %s \194\183 %d GP"):format(t.label, win.gp) or " (pug)")
+  if tie then one = one .. (" \194\183 tie at %.2f: roll %d beats %d"):format(top.pr, top.roll, tie.roll) end
+  if win.name == me then
+    local holder = U.Try(V.hand, "Holder", vote.item)
+    one = one .. " \194\183 you won it"
+    if type(holder) == "string" and holder ~= me then has_it = holder .. " has it for you." end
+  end
+  one = fit(one, wide, T.small):gsub(win.name:gsub("%p", "%%%0"), function() return V.Color(win.name) end, 1)
+  local tail = passed > 0 and passed .. " passed" or nil
+  local shown = #also
+  local function line(n, colored)
+    local parts = {}
+    for i = 1, n do
+      parts[i] = (colored and also[i][1] ~= "you" and V.Color(also[i][3]) or also[i][1]) .. " " .. also[i][2]
+    end
+    if #also > n then parts[#parts + 1] = #also - n .. " more" end
+    if tail then parts[#parts + 1] = tail end
+    local words = #parts > 0 and "Also: " .. table.concat(parts, " \194\183 ") or ""
+    return has_it and has_it .. (words ~= "" and " \194\183 " or "") .. words or words
+  end
+  while shown > 0 and U.Width(line(shown), T.small) > wide do shown = shown - 1 end
+  return one, line(shown, true)
+end
+
+local closer
+local function watchShut()
+  if not closing then
+    closing = true
+    C_Timer.After(1, function() U.Try({ go = closer }, "go") end)
+  end
+end
+
+local function paintCard(w)
+  local vote = w.vote
+  for _, f in ipairs(w.parts) do f:Hide() end
+  for _, b in ipairs(w.tiers) do b:Hide() end
+  if not vote then
+    w.gone:SetText(w.words or "")
+    w.gone:Show()
+    return
+  end
+  for _, f in ipairs({ w.item, w.slot, w.answer, w.icon, w.hover, w.time, w.under, w.track, w.fill }) do f:Show() end
+  w.icon:SetTexture(V.Icon(vote.item))
+  local s = mayShut(vote)
+  paintTime(w)
+  local x = T.pad + 40
+  -- closed with no winner yet: Keep stands in the corner, the time beside it, and the grey answers keep their width
+  local corner = s and not vote.winner and w.keep.need + T.gap or 0
+  w.time:SetPoint("TOPLEFT", POP - T.pad - TIMEW - corner, -6)
+  w.under:SetPoint("TOPLEFT", POP - T.pad - TIMEW - corner, -24)
+  w.keep:ClearAllPoints()
+  w.keep:SetPoint("TOPLEFT", POP - T.pad - w.keep.need, vote.winner and -54 or -10)
+  local room = POP - x - T.pad - corner - (w.under:GetText() ~= "" and TIMEW + T.gap or 0)
+  w.item:SetText(fit(V.ItemName(vote.item), POP - x - T.pad - corner - TIMEW - T.gap, T.body))
+  local recipe, c = vote.tiers[1].key == "need", vote.check or {}
+  local words, hex, long = standing(vote)
+  local slot = L.SlotOf(V.EquipLoc(vote.item))
+  local kind = recipe and "Recipe" .. (c.prof and c.need and " \194\183 " .. c.prof .. " " .. c.need or "") or slot and L.SLOT_WORDS[slot] or ""
+  if long then kind = "" end
+  kind = kind ~= "" and kind .. " \194\183 " or ""
+  w.slot:SetText(kind)
+  local at = x + (kind ~= "" and U.Width(kind, T.small) or 0)
+  w.answer:SetPoint("TOPLEFT", at, -24)
+  w.answer:SetText(fit(words, x + room - at, T.small))
+  U.Ink(w.answer, hex)
+  if vote.closed and vote.winner then
+    local wide = POP - 2 * T.pad - (s and w.keep.need + T.gap or 0)
+    local one, two = outcome(vote, wide)
+    w.line1:SetText(one)
+    w.line2:SetText(two)
+    w.line1:Show()
+    w.line2:Show()
+    if s then
+      w.keep:Show()
+      U.Able(w.keep, nil, s.keep)
+      if not s.keep then watchShut() end
+    end
+    return
+  end
+  if s then
+    w.keep:Show()
+    U.Able(w.keep, nil, s.keep)
+    if not s.keep then watchShut() end
+  end
+  local barred = V.Barred(vote)
+  local state_ = (barred and "b" or "") .. (vote.asked and "a" or "")
+  if w.of == vote and w.state ~= state_ then w.ready = GetTime() + 0.5 end  -- other buttons now stand under the mouse
+  w.of, w.state = vote, state_
+  local asking = barred and vote.reply ~= "no" and not vote.winner
+  local n = barred and (asking and 2 or 1) or #vote.tiers + 1
+  local edge, gap = 6, 4  -- five answers across 440 with their words whole
+  local wide = math.floor((POP - 2 * edge - (n - 1) * gap) / n)
+  if barred then wide = math.floor((POP - 2 * edge - gap) / 2) end
+  local bx = edge
+  for i, b in ipairs(w.tiers) do
+    local tier = vote.tiers[i]
+    local pass = i == #vote.tiers + 1
+    if tier and not barred or pass then
+      b.key = pass and "pass" or tier.key
+      b:SetText(fit(pass and "Pass" or tier.label, wide - 6, T.body))
+      b.cost:SetText(pass and "" or myCost(vote, tier) .. " GP")
+      b:SetSize(wide, 40)
+      b:ClearAllPoints()
+      b:SetPoint("TOPLEFT", bx, -44)
+      bx = bx + wide + gap
+      U.Able(b, vote.closed and "The vote is closed" or V.Locked() and V.LOCK or nil, vote.mine == b.key)
+      b:Show()
+    end
+  end
+  if asking then
+    w.ask:SetSize(wide, 40)
+    w.ask:ClearAllPoints()
+    w.ask:SetPoint("TOPLEFT", bx, -44)
+    U.Able(w.ask, vote.asked and "Asked already" or V.Locked() and V.LOCK or nil)
+    w.ask:Show()
+  end
+end
+
+function V.Answer(vote, tier)
+  if vote.closed or vote.out then return end
+  vote.mine = tier
+  if vote.from == V.Me() then
+    U.Try(V.master, "Answered", vote.id, vote.from, tier)
+  else
+    V.Send(VOTE, "A " .. vote.id .. " " .. tier, "WHISPER", vote.sender)
+  end
+  V.PaintVotes()
+end
+
+-- a click on a card that has just come under the mouse, where the line of a vote that left stood, does nothing
+local function ready(w) return GetTime() >= (w.ready or 0) end
+
+local function card(i)
+  if pops[i] then return pops[i] end
+  local w = CreateFrame("Frame", "SlowPatrolVote" .. i, vw.list)
+  w:SetSize(POP, CARD)
+  w:SetPoint("TOPLEFT", 0, -(i - 1) * CARD)
+  local x = T.pad + 40
+  w.item = U.Text(w, T.body, T.head, false, true)
+  w.item:SetPoint("TOPLEFT", x, -6)
+  w.slot = U.Text(w, T.small, T.label)
+  w.slot:SetPoint("TOPLEFT", x, -24)
+  w.answer = U.Text(w, T.small, T.label)
+  w.icon = w:CreateTexture(nil, "ARTWORK")
+  w.icon:SetPoint("TOPLEFT", T.pad, -6)
+  w.icon:SetSize(32, 32)
+  -- the icon and the name are the item: hover for its tooltip, click to link it or try it on as anywhere in the game
+  w.hover = CreateFrame("Button", nil, w)
+  w.hover:SetPoint("TOPLEFT", T.pad, -4)
+  w.hover:SetSize(POP - 2 * T.pad - TIMEW - T.gap, 36)
+  local function link() return not V.fake and has(C_Item, "GetItemInfo") and main.plain((select(2, C_Item.GetItemInfo(w.vote.item)))) or nil end
+  U.On(w.hover, "OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    if V.fake then GameTooltip:SetText(V.ItemName(w.vote.item)) else GameTooltip:SetHyperlink(link() or "item:" .. w.vote.item) end
+    GameTooltip:Show()
+  end)
+  U.On(w.hover, "OnLeave", function() GameTooltip:Hide() end)
+  U.On(w.hover, "OnClick", function()
+    local l = link()
+    if l and type(HandleModifiedItemClick) == "function" then HandleModifiedItemClick(l) end
+  end)
+  w.time = U.Text(w, T.body, T.head)
+  w.time:SetPoint("TOPLEFT", POP - T.pad - TIMEW, -6)
+  w.time:SetSize(TIMEW, 16)
+  w.time:SetJustifyH("RIGHT")
+  w.under = U.Text(w, T.small, T.why)
+  w.under:SetPoint("TOPLEFT", POP - T.pad - TIMEW, -24)
+  w.under:SetSize(TIMEW, 14)
+  w.under:SetJustifyH("RIGHT")
+  w.tiers = {}
+  for k = 1, 9 do
+    local b = U.Button(w, "-", function(self)
+      if not ready(w) then return end
+      if not w.vote.out then w.vote.auto = nil end  -- from here on the answer is this player's own; left out, it stays the filter's pass
+      V.Answer(w.vote, self.key)
+    end)
+    b.label:ClearAllPoints()
+    b.label:SetPoint("CENTER", 0, 8)
+    b.cost = U.Text(b, T.small, T.why)
+    b.cost:SetPoint("CENTER", 0, -10)
+    w.tiers[k] = b
+  end
+  w.ask = U.Button(w, "This is incorrect", function() if ready(w) then V.Ask(w.vote) end end)
+  w.ask.label:ClearAllPoints()
+  w.ask.label:SetPoint("CENTER", 0, 8)
+  local small = U.Text(w.ask, T.small, T.why)
+  small:SetPoint("CENTER", 0, -10)
+  small:SetText("ask the loot master")
+  w.line1 = U.Text(w, T.small, T.text)
+  w.line1:SetPoint("TOPLEFT", T.pad, -46)
+  w.line2 = U.Text(w, T.small, T.label)
+  w.line2:SetPoint("TOPLEFT", T.pad, -66)
+  w.keep = U.Button(w, "Keep", function()
+    local s = w.vote and shut[w.vote]
+    if not s then return end
+    s.keep = true
+    render()
+  end, { high = 26 })
+  w.gone = U.Text(w, T.small, T.label)
+  w.gone:SetPoint("TOPLEFT", T.pad, -42)
+  w.track = U.Solid(w, T.rule)
+  w.track:SetPoint("TOPLEFT", 0, -96)
+  w.track:SetSize(POP, 4)
+  w.fill = U.Solid(w, T.accent, "OVERLAY")
+  w.fill:SetPoint("TOPLEFT", 0, -96)
+  w.fill:SetSize(1, 4)
+  w.parts = { w.item, w.slot, w.answer, w.icon, w.hover, w.time, w.under, w.ask, w.line1, w.line2, w.keep, w.gone, w.track, w.fill }
+  pops[i] = w
+  return w
+end
+
+-- the window grows and shrinks at its lower end only: held by its top left corner, whatever a drag or an old saved place made of it
+local function topLeft()
+  local x, y = vw:GetLeft(), vw:GetTop()
+  if x and y then
+    vw:ClearAllPoints()
+    vw:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", x, y)
+  end
+end
+
+local function closeVotes()
+  for i = 1, count do
+    pops[i].vote, pops[i].words, pops[i].ready = nil, nil, nil
+    pops[i]:Hide()
+  end
+  count = 0
+  if vw then vw:Hide() end
+end
+
+local function window_()
+  if vw then return vw end
+  vw = V.Window("SlowPatrolVotes", "lootVote1", "FULLSCREEN", 40, -100, "TOPLEFT", false)  -- where the first pop-up of 1.0 stood
+  vw.head:SetText("Votes")
+  vw.sub:ClearAllPoints()
+  vw.sub:SetPoint("TOPLEFT", T.pad + U.Width("Votes", T.title, true) + 10, -13)
+  U.Font(vw.sub, T.small)
+  vw.still = true  -- growing does not move it off another window: nothing jumps
+  local hint  -- the cross empties the window first: what to say is noted before
+  vw.shut = function()
+    hint = nil
+    for i = 1, count do
+      if pops[i].vote and not pops[i].vote.closed then hint = "/sp vote" end
+    end
+    closeVotes()
+  end
+  vw.again = function() return hint end
+  vw.scroll = U.Scroll(vw)
+  vw.scroll:SetPoint("TOPLEFT", 0, -HEAD)
+  vw.list = CreateFrame("Frame", nil, vw.scroll)
+  vw.list:SetSize(POP, CARD)
+  vw.scroll:SetScrollChild(vw.list)
+  vw.foot = U.Text(vw, T.small, T.label)
+  vw.foot:SetPoint("BOTTOMLEFT", T.pad, 6)
+  return vw
+end
+
+function render()
+  if count == 0 then return closeVotes() end
+  for i = 1, count do paintCard(pops[i]) end
+  local open, unanswered = 0, 0
+  for i = 1, count do
+    local v = pops[i].vote
+    if v and not v.closed then
+      open = open + 1
+      if not (v.mine or v.added or V.Barred(v)) then unanswered = unanswered + 1 end
+    end
+  end
+  local words = {}
+  if open > 0 then words[#words + 1] = open .. (V.Locked() and " paused" or " open") end
+  if unanswered > 0 then words[#words + 1] = unanswered .. " not answered" end
+  local _, _, pr = L.Of(V.Standings(), V.Me(), V.Settings().base, V.Settings().alts)
+  words[#words + 1] = V.Late() and "your priority: " .. V.Late() or ("your priority %.2f"):format(pr)
+  local room = POP - U.Width("Votes", T.title, true) - T.pad - 50 - (V.testing and U.Width("Learn \194\183 ", T.small) or 0)
+  while #words > 1 and U.Width(table.concat(words, " \194\183 "), T.small) > room do table.remove(words, 1) end  -- the priority stays
+  V.Title(vw, U.Fit(table.concat(words, " \194\183 "), room, T.small))
+  vw.foot:SetText(V.Locked() and "! Boss fight: votes are paused and go on after it." or "\195\151 hides this window. /sp vote brings it back.")
+  U.Ink(vw.foot, V.Locked() and T.amber or T.label)
+  local top = vw:GetTop()
+  local most = math.max(1, math.min(MOST, top and math.floor((top - HEAD - FOOT) / CARD) or MOST))
+  local high = CARD * math.min(count, most)
+  vw.list:SetSize(POP, CARD * count)
+  vw.scroll:SetSize(POP, high)
+  topLeft()
+  vw:SetSize(POP + (count > most and BAR or 0), HEAD + high + FOOT)
+end
+
+-- places whose vote left are closed up; never while the mouse is over the window
+local function compact()
+  local held = {}
+  for i = 1, count do
+    if pops[i].vote then held[#held + 1] = pops[i].vote end
+  end
+  for i = 1, count do
+    pops[i].vote, pops[i].words, pops[i].ready = held[i], nil, nil
+    if not held[i] then pops[i]:Hide() end
+  end
+  count = #held
+end
+
+function closer()
+  closing = false
+  local waiting, changed, empty = false, false, false
+  for i = 1, count do
+    local w = pops[i]
+    local vote = w.vote
+    local s = vote and mayShut(vote)
+    if s and not s.keep then
+      local mine = vote.winner and vote.winner.name == V.Me() and U.Try(V.hand, "WonShown")
+      if (mine or GetTime() >= s.at) and not w:IsMouseOver() then
+        w.words = V.ItemName(vote.item) .. (vote.winner and " went to " .. V.Color(vote.winner.name) .. "." or ": vote over.")
+        w.vote, changed = nil, true
+      else
+        paintTime(w)
+        waiting = true
+      end
+    end
+    empty = empty or not w.vote
+  end
+  if empty then
+    if vw:IsMouseOver() then waiting = true else compact() changed = true end
+  end
+  if changed then render() end
+  if waiting then watchShut() end
+end
+
+-- a vote this player's request still waits on
+local function waits(vote) return vote.asked and not vote.winner and vote.reply == nil end
+
+-- the vote's card: the one it has, else the first empty place, else one below
+local function put(vote)
+  local free
+  for i = 1, count do
+    if pops[i].vote == vote then return pops[i] end
+    free = free or not pops[i].vote and i
+  end
+  if not free then
+    count = count + 1
+    free = count
+  end
+  local w = card(free)
+  if w.words and vw:IsShown() and vw:IsMouseOver() then w.ready = GetTime() + 0.5 end
+  w.vote, w.words = vote, nil
+  w:Show()
+  return w
+end
+
+local function show(vote)
+  window_()
+  local opening = not vw:IsShown()
+  if opening then  -- it comes back with every vote that is still open, in the order they came
+    closeVotes()
+    for _, v in ipairs(V.votes) do
+      if (v == vote or not v.closed or waits(v)) then put(v) end
+    end
+  end
+  local w = put(vote)
+  render()
+  if opening then
+    vw:Show()
+    for i = 1, count do pops[i].ready = pops[i].vote.from == V.Me() and GetTime() + 0.5 or pops[i].ready end  -- the second click of a double click on Put up answers nothing
+    render()  -- now that it has its place: how many cards fit under it
+  end
+  return w
+end
+
+function V.PaintVotes()
+  if vw and vw:IsShown() then render() end
+  if V.master and V.master.Shown and V.master.Shown() then V.master.Draw() end
+end
+
+-- for the tour (LootTest.lua): the vote of that number, its card shown again, and what its ring goes round
+function V.Mine(id)
+  for _, vote in ipairs(V.votes) do
+    if vote.id == id then return vote end
+  end
+end
+V.ShowVote = show
+
+function V.Part(vote, what)
+  if what == "me" then
+    if not (board and board:IsShown()) then return end
+    for _, r in ipairs(board.rows) do
+      if r.back:IsShown() then return { r.back }, board, true end
+    end
+    return
+  end
+  if not (vw and vw:IsShown()) then return end
+  for i = 1, count do
+    local w = pops[i]
+    if w.vote == vote then
+      if what == "results" then return { w.line1, w.line2 }, w, true end
+      local out = {}
+      for _, b in ipairs(w.tiers) do
+        if b:IsShown() then out[#out + 1] = b end
+      end
+      return out, w
+    end
+  end
+end
+
+-- while a vote this player sees is open: /sp test then does not start
+function V.Open()
+  for _, vote in ipairs(V.votes) do
+    if not vote.closed then return true end
+  end
+  return false
+end
+
+V.CloseVotes = closeVotes
+
+-- /sp vote: the votes still open, again
+function V.Reopen()
+  for _, vote in ipairs(V.votes) do
+    if not vote.closed or waits(vote) then show(vote) end
+  end
+end
+
+local AGAIN = 20  -- seconds left at which a vote without your answer comes back
+local function tick()
+  local open = false
+  for _, vote in ipairs(V.votes) do
+    if not vote.closed then
+      open = true
+      V.Hold(vote)
+      if left(vote) == 0 then vote.closed = true V.PaintVotes() end
+      if not vote.again and vote.secs > AGAIN and left(vote) <= AGAIN and not V.testing and not V.Locked() then
+        vote.again = true
+        if not (vote.closed or vote.mine or vote.out or vote.asked) then  -- closed by accident, or not seen: once more, never an answer for you
+          local w = show(vote)
+          if w then
+            if vw.Raise then vw:Raise() end
+            U.Flash(w, 6)
+          end
+        end
+      end
+    end
+  end
+  if vw and vw:IsShown() then
+    for i = 1, count do
+      if pops[i].vote then paintTime(pops[i]) end
+    end
+  end
+  ticking = open
+  if open then C_Timer.After(1, tick) end
+end
+
+local function find(id, from)
+  for _, vote in ipairs(V.votes) do
+    if vote.id == id and vote.from == from then return vote end
+  end
+end
+
+-- ---------------------------------------------------------------- sound, passing by itself, the price on a tooltip
+
+function V.Chime() return U.Sound("vote") end
+
+-- true only when the item's own "Classes:" line names classes and yours is none of them. Armour and weapon skills can be trained later,
+-- and the game's red text also stands for a level or a reputation: none of those is "never"
+function V.Never(item) return V.Excludes(item, main.plain(select(2, UnitClass("player")))) end
+
+-- On unless this player typed /sp autopass off: a new vote for such an item is answered Pass. With a loot master who handles checks
+-- (V.Apply) that leaves the player out; with an older one the buttons stay usable
+function V.AutoPass(vote)
+  if not (vote.try and SlowPatrolDB.autopass ~= false) or vote.closed or vote.mine or vote.let or vote.check and vote.check.never
+    or not V.Never(vote.item) then return end
+  vote.auto = true
+  V.Answer(vote, "pass")
+end
+
+-- /sp sound, /sp autopass; value: "on", "off" or "" for the other one
+function V.Option(key, value)
+  local on
+  if key == "sound" then on = SlowPatrolDB.sound ~= false else on = SlowPatrolDB.autopass ~= false end
+  if value == "on" then on = true elseif value == "off" then on = false elseif value == "" then on = not on end
+  SlowPatrolDB[key] = on
+  if key == "sound" then
+    local heard = on and V.Chime()  -- you hear at once what you switched on
+    return print("SlowPatrol: the sound for a new vote is " .. (not on and "off."
+      or heard == "other" and "on, but the game did not play the addon's own sound: this was one of the game's."
+      or heard and "on: this is it." or "on, but the game did not play it. Is the game's sound on?"))
+  end
+  if not on then return print("SlowPatrol: auto-pass is off.") end
+  if not has(C_TooltipInfo, "GetHyperlink") then
+    return print("SlowPatrol: auto-pass is on, but not possible in this game version: C_TooltipInfo.GetHyperlink is missing.")
+  end
+  print("SlowPatrol: auto-pass is on: a vote for an item the game lists for other classes only is answered Pass for you.")
+end
+
+-- "GP: 100 BiS, 50 Major, ..." on the tooltip of an epic with a price; a hunter sees the hunter's price
+function V.PriceLine(tooltip, data)
+  if not db or tooltip ~= GameTooltip and tooltip ~= ItemRefTooltip or tooltip:IsForbidden() or not V.InGuild() then return end
+  local id = main.plain(data) and main.plain(data.id)
+  if type(id) ~= "number" or not has(C_Item, "GetItemInfo") or (main.plain((select(3, C_Item.GetItemInfo(id)))) or 0) < 4 then return end
+  local set = V.Settings()
+  local price = L.Price(set, id, V.EquipLoc(id), main.plain(select(2, UnitClass("player"))))
+  if not price then return end
+  local words = {}
+  for i, t in ipairs(set.tiers) do words[i] = L.Cost(price, t.pct) .. " " .. t.label end
+  tooltip:AddLine("GP: " .. table.concat(words, ", "), 1, 0.82, 0)
+end
+
+-- ---------------------------------------------------------------- who has the addon
+
+local asking, answering
+
+local function ownVersion()
+  if not has(C_AddOns, "GetAddOnMetadata") then return "?" end
+  local ok, v = pcall(C_AddOns.GetAddOnMetadata, "SlowPatrolRaidTools", "Version")
+  v = ok and main.plain(v)
+  return type(v) == "string" and v:match("^%S+$") or "?"
+end
+V.Version = ownVersion
+
+-- "Q v" and "A <version>" on the hidden raid channel ("Q" alone is LootHand.lua's own question); it passes them on. A pug cannot tell who is an officer, so anyone in the
+-- raid is answered
+function V.Who(text, channel, sender)
+  local from = db and channel == "RAID" and V.Resolve(sender, V.Group())
+  if not from or from == V.Me() then return end
+  if text == "Q v" then
+    if answering then return end
+    answering = true
+    local function answer()
+      answering = false
+      V.Send(V.HAND, "A " .. ownVersion(), "RAID", nil, "whoA")
+    end
+    C_Timer.After(math.random() * 3, function() U.Try({ go = answer }, "go") end)  -- not all of the raid at once
+  elseif asking then
+    local v = text:match("^A (%S+)$")
+    if v then asking.got[from] = v end
+  end
+end
+
+local function tellWho()
+  local heard_ = asking
+  asking = nil
+  if heard_.locked or V.Locked() then
+    V.who = { "A boss fight blocked the chat meanwhile: ask again after the fight." }
+    return print("SlowPatrol: a boss fight blocked the chat meanwhile: /sp who again after the fight.")
+  end
+  local with, without, offline, hidden, me = {}, {}, {}, 0, V.Me()
+  for _, unit in ipairs(main.groupUnits()) do
+    local name, secret = main.unitName(unit)
+    if secret then
+      hidden = hidden + 1
+    elseif name then
+      local v = name == me and ownVersion() or heard_.got[name]
+      if v then with[#with + 1] = name .. " " .. v
+      elseif main.plain(UnitIsConnected(unit)) == false then offline[#offline + 1] = name
+      else without[#without + 1] = name end
+    end
+  end
+  V.who = {}  -- the same for the Addon page, in its words
+  local function line(words, list, short)
+    table.sort(list)
+    if #list == 0 then return end
+    print("SlowPatrol: " .. words .. ": " .. table.concat(list, ", ") .. ".")
+    V.who[#V.who + 1] = (short or words) .. ": " .. table.concat(list, ", ")
+  end
+  line("With the addon", with)
+  line("Without the addon, or with an old version", without, "No answer")
+  line("Offline, not known", offline)
+  if #without == 0 and #offline == 0 and hidden == 0 then print("SlowPatrol: everybody in the raid has the addon.") end
+  if hidden > 0 then
+    print("SlowPatrol: " .. hidden .. " names the game hides, not known.")
+    V.who[#V.who + 1] = hidden .. " names the game hides, not known"
+  end
+  U.Try(V.hub, "Paint")
+end
+function V.Asking() return asking ~= nil end
+
+function V.AskWho()
+  local function no(why) print("SlowPatrol: " .. why) end
+  if not V.Officer(V.Me()) then return no("only officers ask who has the addon") end
+  if V.Tour("Ask who has the addon would ask every raider's addon for its version") then return end
+  if not V.InRaid() then return no("you are not in a raid group") end
+  if V.Locked() then return no("chat is locked in a boss fight: ask after the fight") end
+  if not has(C_ChatInfo, "SendAddonMessage") then return no(V.Lacks("put")) end
+  if asking then return end
+  asking = { got = {} }
+  V.Send(V.HAND, "Q v", "RAID", nil, "whoQ")
+  no("asking the raid who has the addon, 5 seconds.")
+  C_Timer.After(5, function() U.Try({ go = tellWho }, "go") end)
+end
+
+-- who has the addon: any message of ours says so, and who was asked once and said nothing has not. Raid chat says only what they need
+local talks, asked = {}, {}
+local OURS = { SlowPatrol = true, [RECORD] = true, [VOTE] = true, [V.HAND] = true, [V.NIGHT] = true }
+function V.Heard(prefix, sender)
+  prefix, sender = main.plain(prefix), main.plain(sender)
+  if not OURS[prefix] or type(sender) ~= "string" or talks[sender] then return end
+  local name = V.Resolve(sender, V.Group())
+  if name then talks[sender], talks[name] = true, true end
+end
+
+-- -> the guild members here without the addon, the pugs (they roll, addon or not), and who was never asked
+function V.Without()
+  if V.fake then return { "" }, { "" }, {} end
+  local out, pugs, new, guild, me = {}, {}, {}, V.Guild(), V.Me()
+  for _, unit in ipairs(main.groupUnits()) do
+    local name = main.unitName(unit) or ""  -- a name the game hides: not known, so it counts
+    if name ~= me and main.plain(UnitIsConnected(unit)) ~= false then
+      if guild and name ~= "" and not guild[name] then pugs[#pugs + 1] = name
+      elseif not talks[name] then
+        out[#out + 1] = name
+        if name ~= "" and not asked[name] then new[#new + 1] = name end
+      end
+    end
+  end
+  return out, pugs, new
+end
+
+-- true: asked just now, the answers are here within five seconds
+function V.AskNew()
+  local _, _, new = V.Without()
+  if #new == 0 then return false end
+  for _, name in ipairs(new) do asked[name] = true end
+  V.Send(V.HAND, "Q v", "RAID", nil, "whoQ")
+  return true
+end
+
+-- to the loot master: by whisper, or straight when that is this player
+local function tell(vote, text, what, ...)
+  if vote.from == V.Me() then U.Try(V.master, what, vote.id, V.Me(), ...)
+  else V.Send(VOTE, text, "WHISPER", vote.sender, text:sub(1, 1) .. vote.id) end
+end
+
+-- a vote opened by `from`: the message, or the loot master's own. Announced again (the loot master was away for a moment): the pop-up
+-- comes back, and an answer given in between is sent again
+function V.Opened(vote, from, sender)
+  if not V.InGuild() then return end
+  local old = find(vote.id, from)
+  if old and old.winner then return end
+  if old then
+    old.closed, old.rows, old.secs, old.went = nil, nil, vote.secs, nil
+    shut[old], old.again = nil, nil
+    vote = old
+  else
+    V.votes[#V.votes + 1] = vote
+    if #V.votes > 20 then table.remove(V.votes, 1) end
+    vote.try = SlowPatrolDB.autopass ~= false
+    vote.at = V.Now()  -- when this player first saw it: the end moves during a lock
+  end
+  vote.from, vote.sender, vote.ends, vote.till = from, sender, GetTime() + vote.secs, V.Now() + vote.secs
+  vote.check = vote.check or U.Try(V, "Judge", vote.item)  -- made once, when the vote opens
+  if old and old.mine then V.Answer(old, old.mine) end
+  if old and old.asked and waits(old) then tell(old, "Q " .. old.id, "Asked") end
+  show(vote)
+  if not ticking then ticking = true C_Timer.After(1, tick) end
+  if not old then U.Try(V, "Chime") end  -- not for one announced again
+  U.Try(V, "AutoPass", vote)
+end
+
+-- what the check found, once the loot master has said he can undo it
+function V.Apply(vote)
+  local c = vote.check
+  if not (vote.k and c) or vote.closed or vote.let then return end
+  local code = c.code
+  if L.LEFT[code] then
+    vote.out, vote.auto, vote.mine = code, true, "pass"
+    if vote.from == V.Me() then U.Try(V.master, "Answered", vote.id, vote.from, "pass")
+    else V.Send(VOTE, "A " .. vote.id .. " pass", "WHISPER", vote.sender) end
+  end
+  if vote.tiers[1].key == "need" or code == "off" or L.LEFT[code] then
+    tell(vote, ("S %s %s %s"):format(vote.id, code or "unknown", tostring(c.have or "-")), "Checked", code or "unknown", c.have)
+  end
+  V.PaintVotes()
+end
+
+-- "K": the loot master handles checks
+function V.Checks(id, from)
+  local vote = find(id, from)
+  if not vote then return end
+  vote.k = true
+  vote.check = vote.check or V.Judge(vote.item)
+  V.Apply(vote)
+  V.PaintVotes()
+end
+
+-- the item's text may only now be there
+function V.Look(vote)
+  if vote.closed or vote.out or vote.let or vote.mine and not vote.auto then return end
+  vote.check = V.Judge(vote.item)
+  V.Apply(vote)
+end
+
+function V.Ask(vote)
+  if not V.Barred(vote) or vote.asked or vote.winner then return end
+  vote.asked = true
+  tell(vote, "Q " .. vote.id, "Asked")
+  V.PaintVotes()
+end
+
+-- "U <vote> <name|*> [<tier>|no]": this player may answer, was added with that answer, or was not
+function V.Unlock(id, from, rest)
+  local vote = find(id, from)
+  if not vote then return end
+  local me = V.Me()
+  local mine, word = rest == "*" or V.Resolve(rest, { [me] = true }) ~= nil, nil
+  if not mine then
+    local name, last = rest:match("^(.+) ([%w_]+)$")
+    if not (name and V.Resolve(name, { [me] = true })) then return end
+    mine, word = true, last
+  end
+  if word == "no" then
+    vote.reply = "no"
+  else
+    vote.let = true
+    if vote.out then
+      vote.out = nil
+      if vote.auto then vote.mine, vote.auto = nil, nil end
+    end
+    if word then vote.mine, vote.added, vote.auto, vote.reply = word, word, nil, "added" end
+  end
+  if word then show(vote) else V.PaintVotes() end
+end
+
+function V.Closed(id, from)
+  local vote = find(id, from)
+  if vote then vote.closed = true V.PaintVotes() end
+end
+
+-- how many have answered, for the loot master's own copy: his messages do not come back to him
+function V.Count(id, from, n, of)
+  local vote = find(id, from)
+  if vote then vote.count, vote.of = n, of end
+end
+
+function V.Results(id, from, rows, first)
+  local vote = find(id, from)
+  if not vote then return end
+  if first or not vote.rows then vote.rows = {} end
+  for _, r in ipairs(rows) do
+    local at
+    for i, old in ipairs(vote.rows) do
+      if old.name == r.name then at = i end
+    end
+    vote.rows[at or #vote.rows + 1] = r
+  end
+  V.PaintVotes()
+end
+
+-- an officer holds the item for the disenchanter or the bank: the closed vote nobody won says so, also after the hand-over
+function V.Went(item, how)
+  for i = #V.votes, 1, -1 do
+    local v = V.votes[i]
+    if v.item == item and v.closed and not v.winner then
+      v.went = how
+      U.Try(V.hub, "Paint")
+      return
+    end
+  end
+end
+
+function V.Won(id, from, name, tier, gp)
+  local vote = find(id, from)
+  if vote then vote.winner = { name = name, tier = tier, gp = gp } V.PaintVotes() end
+end
+
+-- a vote that is running and never came in here (a loading screen, a guild list not read yet): ask its loot master for it, at most every 5 s
+local missed = {}
+local function miss(id, from)
+  if find(id, from) or not V.Officer(from) or GetTime() - (missed[id] or -5) < 5 then return end
+  missed[id] = GetTime()
+  V.Send(VOTE, "M " .. id, "WHISPER", from)
+end
+
+local function voteMessage(text, channel, sender)
+  if not V.InGuild() then return end
+  local me = V.Me()
+  local open = L.ReadOpen(text)
+  if open then
+    local from = V.Resolve(sender, V.Guild())
+    if (channel == "RAID" or channel == "WHISPER" and missed[open.id]) and from and from ~= me and V.Officer(from) then
+      if V.testing then V.test.Stop(false, "a vote came in", true) end  -- the real one goes first
+      V.Opened(open, from, sender)
+    end
+    return
+  end
+  local from = V.Resolve(sender, V.Group())
+  if not from or from == me then return end
+  local id, tier = text:match("^A (%S+) ([%w_]+)$")
+  if id then
+    if channel == "WHISPER" then U.Try(V.master, "Answered", id, from, tier, sender) end
+    return
+  end
+  local sid, code, have = text:match("^S (%S+) (%a+) (%S+)$")
+  if sid then
+    if channel == "WHISPER" then U.Try(V.master, "Checked", sid, from, code, tonumber(have), sender) end
+    return
+  end
+  local qid = text:match("^Q (%S+)$")
+  if qid then
+    if channel == "WHISPER" then U.Try(V.master, "Asked", qid, from, sender) end
+    return
+  end
+  local mid = text:match("^M (%S+)$")
+  if mid then
+    if channel == "WHISPER" then U.Try(V.master, "Missed", mid, from, sender) end
+    return
+  end
+  -- everything else only from whoever opened that vote
+  local roll, range = text:match("^T (%S+) (%d+)$")
+  if roll then
+    local vote = channel == "WHISPER" and find(roll, from)
+    range = tonumber(range)
+    if vote and (range == 100 or range == 99) then V.Dice(range) end
+    return
+  end
+  local kid = text:match("^K (%S+) 1$")
+  if channel ~= "RAID" and not (kid and missed[kid]) then return end
+  if kid then return V.Checks(kid, from) end
+  local uid, rest = text:match("^U (%S+) (.+)$")
+  if uid then return V.Unlock(uid, from, rest) end
+  local closed = text:match("^C (%S+)$")
+  if closed then return V.Closed(closed, from) end
+  local rid, rows = L.ReadResult(text)
+  if rid then return V.Results(rid, from, rows) end
+  local wid, winner, wtier, gp = text:match("^W (%S+) (.+) ([%w_]+) (%d+)$")
+  if wid then return V.Won(wid, from, winner, wtier, tonumber(gp)) end
+  local nid, n, of = text:match("^N (%S+) (%d+) (%d+)$")
+  local vote = nid and find(nid, from)
+  if nid and not vote then miss(nid, from) end
+  if vote then vote.count, vote.of = tonumber(n), tonumber(of) end
+end
+
+-- CHAT_MSG_ADDON
+function V.Message(prefix, text, channel, sender)
+  prefix, text, channel, sender = main.plain(prefix), main.plain(text), main.plain(channel), main.plain(sender)
+  if not db or type(text) ~= "string" or type(sender) ~= "string" then return end
+  local function read()
+    if prefix == RECORD then record(text, channel, sender) elseif prefix == VOTE then voteMessage(text, channel, sender)
+    elseif prefix == V.HAND then
+      U.Try(V.hand, "Message", text, channel, sender)
+      U.Try(V, "PaintVotes")  -- "<name> has it" on the winner's pop-up comes after the win
+    elseif prefix == V.NIGHT then U.Try(V.night, "Message", text, channel, sender) end
+  end
+  if prefix ~= RECORD and prefix ~= VOTE and prefix ~= V.NIGHT and prefix ~= V.HAND then return end
+  if V.testing then V.test.Real(read) else read() end
+end
+
+-- ---------------------------------------------------------------- standings
+
+local site, siteAt  -- the helper's file: waiting to be read, and the time of the one that was
+local WIDE, TALL = 460, 520
+
+local function when(t) return t and (date("%d %b %H:%M", t):gsub("^0", "")) end
+
+function V.Status()
+  local at = when(L.Newest(db.entries))
+  if not at then return "No points recorded yet. They come from an officer's addon or the website's text.", T.why end
+  if #L.Missing(L.Frontier(db.entries), theirs) > 0 then return "! Behind, catching up as of " .. at, T.amber end
+  if not heard and V.Officer(V.Me()) then return "Your own copy, as of " .. at, T.why end  -- an officer is the source: no other one has to be online
+  if not heard then return "! Not checked with an officer yet, as of " .. at, T.amber end
+  return "Current as of " .. at, T.green
+end
+
+local function boardRow(i)
+  if board.rows[i] then return board.rows[i] end
+  local r = { back = U.Solid(board.list, T.current, "BACKGROUND"), cells = {} }
+  r.back:SetPoint("TOPLEFT", 0, -(i - 1) * T.row)
+  r.back:SetSize(WIDE - 46, T.row)
+  for k, c in ipairs({ { 6, 200 }, { 214, 60 }, { 282, 60 }, { 350, 60 } }) do
+    r.cells[k] = U.Text(board.list, T.body, T.white)
+    r.cells[k]:SetPoint("TOPLEFT", c[1], -(i - 1) * T.row)
+    r.cells[k]:SetSize(c[2], T.row)
+    if k > 1 then r.cells[k]:SetJustifyH("RIGHT") end
+  end
+  board.rows[i] = r
+  return r
+end
+
+function V.PaintStandings()
+  if not (board and board:IsShown()) then return end
+  V.Title(board, "Standings" .. (siteAt and " \194\183 site data of " .. date("%H:%M", siteAt) or ""))
+  local list, me = L.Ranking(V.Standings()), L.Person(V.Settings().alts, V.Me())
+  for i, p in ipairs(list) do
+    local r = boardRow(i)
+    r.cells[1]:SetText(V.Color(p.name) .. (p.name == me and "  (you)" or ""))
+    r.cells[2]:SetText(tostring(p.ep))
+    r.cells[3]:SetText(tostring(p.gp))
+    r.cells[4]:SetText(("%.2f"):format(p.pr))
+    for _, c in ipairs(r.cells) do c:Show() end
+    if p.name == me then r.back:Show() else r.back:Hide() end
+  end
+  for i = #list + 1, #board.rows do
+    board.rows[i].back:Hide()
+    for _, c in ipairs(board.rows[i].cells) do c:Hide() end
+  end
+  board.list:SetHeight(math.max(1, #list) * T.row)
+  local words, hex = V.Status()
+  board.status:SetText(words)
+  U.Ink(board.status, hex)
+end
+
+function V.StandingsShown() return board and board:IsShown() and true or false end
+
+function V.ToggleStandings()
+  if not V.InGuild() then return print("SlowPatrol: loot and standings are for guild members") end
+  if not board then
+    board = V.Window("SlowPatrolStandings", "lootStandings", "DIALOG", 120, -100)
+    board:SetSize(WIDE, TALL)
+    for k, c in ipairs({ { "Name", 6, 200 }, { "EP", 214, 60 }, { "GP", 282, 60 }, { "PR", 350, 60 } }) do
+      local t = U.Text(board, T.small, T.label)
+      t:SetPoint("TOPLEFT", T.pad + c[2], -44)
+      t:SetSize(c[3], 16)
+      if k > 1 then t:SetJustifyH("RIGHT") end
+      t:SetText(c[1])
+    end
+    local scroll = U.Scroll(board)
+    scroll:SetPoint("TOPLEFT", T.pad, -64)
+    scroll:SetPoint("BOTTOMRIGHT", -34, 40)
+    board.list, board.rows = CreateFrame("Frame", nil, scroll), {}
+    board.list:SetSize(WIDE - 46, T.row)
+    scroll:SetScrollChild(board.list)
+    board.status = U.Text(board, T.body, T.why)
+    board.status:SetPoint("BOTTOMLEFT", T.pad, 14)
+    board.status:SetSize(WIDE - 2 * T.pad, 16)
+  elseif board:IsShown() then
+    return board:Hide()
+  end
+  board:Show()
+  V.PaintStandings()
+end
+
+-- ---------------------------------------------------------------- the website's text
+
+-- takes the loot part out of a paste. -> what was read (nil when it held none), and the rest of the text
+function V.Paste(text)
+  local loot, rest = L.Cut(text)
+  if not loot or not db then return nil, text end
+  if not V.InGuild() then return "Loot not read: this character is not in a guild", rest end
+  if V.testing then V.test.Stop() end
+  local set, entries, bad, crafters, groups = readText(loot)
+  local older, news = set.v < version(), nil
+  if not older then
+    news = version() < 0 or sum(set.lines) ~= sum(db.settings.lines)
+    db.settings = set
+    if V.Officer(V.Me()) then
+      db.crafters, db.rankgroup = next(crafters) and crafters or nil, next(groups) and groups or nil
+    end
+  end
+  local new = 0
+  for _, e in ipairs(entries) do
+    db.fromSite[e.id] = true
+    if store(e) then new = new + 1 end
+  end
+  if V.Officer(V.Me()) then
+    if news then pass("GUILD") end
+    if new > 0 or not older then sendHave("GUILD") end
+  end
+  changed()
+  return (older and "Loot: you have newer prices and tiers, those stay; %d new entries" or "Loot: prices and tiers read, %d new entries"):format(new) .. (bad > 0 and ", " .. bad .. " lines not read" or ""), rest
+end
+
+function V.Export()
+  return L.Export(db.entries, db.fromSite, V.Now(), db.facts, db.flags, V.Officer(V.Me()) and V.Ranks() or nil, db.pugs)
+end
+
+function V.Copy()
+  local text, n = V.Export()
+  local pugs = #(db.pugs or {})
+  main.open(text, n .. " entries" .. (pugs > 0 and " and " .. pugs .. (pugs == 1 and " pug" or " pugs") or "") .. " selected: press Ctrl+C, then paste on the website's Ledger")
+end
+
+-- ---------------------------------------------------------------- called by SlowPatrol.lua
+
+-- the helper's file (the addon SlowPatrol_Data): taken at login, read once the guild and the own rank are known, not in a fight
+local function siteData()
+  if not site or V.testing or fighting() or not V.InGuild() then return end
+  local guild = V.Guild()
+  local mine = guild and guild[V.Me() or ""]
+  if not (mine and mine.rank) then return end
+  local data = site
+  site = nil
+  if data.mark ~= db.mark then
+    if not U.Try(V, "Paste", data.text) then return end  -- nil: nothing was read, so it is tried at the next login
+    db.mark = data.mark
+  end
+  siteAt = type(data.at) == "number" and data.at or nil
+  V.PaintStandings()
+end
+
+local wasLocked = false
+local function watch()  -- the lock comes and goes without an event: the windows say so within a second
+  C_Timer.After(1, watch)
+  siteData()
+  local is = U.Try(V, "Locked") and true or false
+  if is and asking then asking.locked = true end
+  if is == wasLocked then return end
+  wasLocked = is
+  U.Try(V, "PaintVotes")
+  U.Try(V.master, "Lock")
+end
+
+local function round()
+  C_Timer.After(300, round)
+  if not V.testing and IsInRaid() and V.Officer(V.Me()) then sendHave("GUILD") end
+end
+V.Greet = function() sendHave("GUILD") end
+
+-- which record the windows and buttons work on: the real one, or that of a test
+function V.Use(store)
+  db = store
+  db.seen = type(db.seen) == "table" and db.seen or {}
+  V.votes = db.seen
+end
+
+-- the pop-ups of the votes that still run, after this player's own /reload
+local function again()
+  if V.testing then return end
+  V.Reopen()
+  for _, vote in ipairs(V.votes) do
+    if vote.mine then V.Answer(vote, vote.mine) end  -- it may not have been sent any more
+    U.Try(V, "Apply", vote)
+  end
+  if #V.votes > 0 and not ticking then ticking = true tick() end
+end
+
+function V.Loaded(shared)
+  main = shared
+  SlowPatrolDB.loot = type(SlowPatrolDB.loot) == "table" and SlowPatrolDB.loot or {}
+  db = SlowPatrolDB.loot
+  local data = SlowPatrolData
+  SlowPatrolData = nil
+  if type(data) == "table" and type(data.text) == "string" and type(data.mark) == "string" then site = data end
+  for _, k in ipairs({ "entries", "fromSite" }) do db[k] = type(db[k]) == "table" and db[k] or {} end
+  local running = {}
+  for _, vote in ipairs(type(db.seen) == "table" and db.seen or {}) do
+    if type(vote) == "table" and type(vote.till) == "number" and (not vote.closed and vote.till > V.Now()
+      or waits(vote) and V.Now() - vote.till < 12 * 3600) then  -- a request still waits, also over a /reload
+      vote.ends = GetTime() + vote.till - V.Now()
+      running[#running + 1] = vote
+    end
+  end
+  db.seen = running
+  -- a copy received by an older version holds the lines it could not read
+  local s = db.settings
+  if type(s) == "table" and s.lines and not s.rules then
+    db.settings = readText("SPL1;0;" .. (s.v or 0) .. "\n" .. table.concat(s.lines, "\n"))
+    db.settings.v = s.v
+  end
+  V.Use(db)
+  if #running > 0 then C_Timer.After(3, again) end
+  if has(C_ChatInfo, "RegisterAddonMessagePrefix") then
+    C_ChatInfo.RegisterAddonMessagePrefix(RECORD)
+    C_ChatInfo.RegisterAddonMessagePrefix(VOTE)
+    C_ChatInfo.RegisterAddonMessagePrefix(V.NIGHT)
+    C_ChatInfo.RegisterAddonMessagePrefix(V.HAND)
+  end
+  local function hello(tries)
+    if not V.InGuild() then return end
+    if not V.Guild() or partial then
+      if has(C_GuildInfo, "GuildRoster") then C_GuildInfo.GuildRoster() end
+      if tries < 5 then C_Timer.After(HELLO, function() hello(tries + 1) end) end
+      return
+    end
+    sendHave("GUILD")
+  end
+  C_Timer.After(HELLO, function() hello(1) end)
+  C_Timer.After(1, watch)
+  C_Timer.After(300, round)
+  U.Try(V.master, "Loaded", main, db)
+  U.Try(V.night, "Loaded", main, db)
+  U.Try(V.pug, "Loaded", main, db)
+  U.Try(V.hand, "Loaded", main, db)
+  U.Try(V.pick, "Loaded", main, db)
+  if TooltipDataProcessor and Enum and Enum.TooltipDataType and Enum.TooltipDataType.Item then
+    pcall(TooltipDataProcessor.AddTooltipPostCall, Enum.TooltipDataType.Item, function(tooltip, data) U.Try(V, "PriceLine", tooltip, data) end)
+  end
+end
+
+-- the item's name, icon and tooltip may only now be there
+local loading
+local function known()
+  if not db then return end
+  for _, vote in ipairs(V.votes) do
+    U.Try(V, "Look", vote)
+    U.Try(V, "AutoPass", vote)
+  end
+  V.PaintVotes()
+  U.Try(V.master, "Paint")
+end
+
+function V.Event(event)
+  if event == "GUILD_ROSTER_UPDATE" then
+    members, partial = nil, nil
+  elseif event == "GET_ITEM_INFO_RECEIVED" and db then  -- dozens come at once: the first now, one repaint for all the others
+    if loading then loading = 2 return end
+    loading = 1
+    known()
+    C_Timer.After(0.5, function()
+      local more = loading == 2
+      loading = nil
+      if more then U.Try({ known = known }, "known") end
+    end)
+  end
+end
+
+ns.LootVote = V
+return V

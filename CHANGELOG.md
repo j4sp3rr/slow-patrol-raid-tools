@@ -1,0 +1,28 @@
+# 1.1.0
+
+**Everyone**
+- All loot votes in one window, with every answer one click away
+- Items you cannot use only show Pass and "This is incorrect"
+- Your assignments make a sound when they change
+- A vote you missed or closed without answering comes back in time
+- The last raid stays on Tonight until the next one starts
+- Escape closes what you opened to look something up, and leaves votes and your loot alone
+
+**Raid leaders**
+- The Boss bar: groups, posting, ready check, pull timer, tanks, your own assignments and notes in one place
+- Forgot to set up groups? A ready check or pull timer warns you, and one click fixes it
+- Tank order: set it per boss or for the whole evening. A tank who wants another order shows on the bar
+- Less chat: one raid warning, and only players without the addon get their assignments in chat
+
+**Loot masters**
+- Raid control: votes, awards, trades and the raid night in one window
+- A vote ends as soon as everybody has answered
+- Type your own vote time. It counts per item, so two votes at once run twice as long
+- Put up the wrong item? Take off ends its vote
+- Items with less than an hour left to trade turn red
+- Undo tells you what happened to the points
+
+**Also**
+- Drag the minimap button to move it
+- Rolls always count for the right item
+- Points come in much faster after a fresh install

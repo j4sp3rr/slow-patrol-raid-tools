@@ -6,7 +6,7 @@ An addon for World of Warcraft Forever. Who does what, who gets the loot, and wh
 - **Raid leaders:** groups, assignments, tank order, ready check and pull timer from one bar.
 - **Loot masters:** votes, awards, handing out and the raid night in one window.
 
-Download it from [CurseForge](https://www.curseforge.com/wow/addons/slow-patrol-raid-tools). The code comes here with version 1.1.0.
+Download it from [CurseForge](https://www.curseforge.com/wow/addons/slow-patrol-raid-tools). To run it from here, put these files in a folder `SlowPatrolRaidTools` in `Interface/AddOns`.
 
 ## Licence
 
