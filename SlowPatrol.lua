@@ -51,6 +51,8 @@ local boxText
 -- with Hub.lua: the gear check is the page Recruit and the raid night the page Bosses, both in body; at = which of them shows
 local body, hubbed, at
 local recruit, bosses, inspectButton  -- which of the two parts is built
+local scoresLabel, scoresButton       -- Recruit: which raid's scores and open places, when the paste holds both
+local SCORES = { [0] = "Both raids", "Raid 1", "Raid 2" }
 local lastView = "search"             -- the Recruit page's own view
 local whispered = {}  -- name -> last message sent, this session only
 local view = "search"
@@ -229,7 +231,14 @@ end
 -- what is saved, or the tour's invented stand-in for it
 local function store() return trial or SlowPatrolDB end
 
-local function weights() return store().weights end
+-- the pasted scores; with a raid chosen (Recruit, only when the paste holds both) that raid's own list and open places
+local function weights()
+  local s = store()
+  local w = s.weights
+  local raid = w and w.raids and w.raids[s.scoresRaid or 0]
+  if raid then return { title = w.title, rows = raid.rows, open = raid.open, at = w.at }, s.scoresRaid end
+  return w
+end
 
 -- what the website said about this player, or an empty table
 local function webOf(name) return name and store().results[name] or {} end
@@ -539,8 +548,16 @@ local function counts(noPlace)
 end
 
 -- line 1 over a list with players
+-- "Raid 2 has no open places" when the chosen raid is full
+local function fullWords()
+  local w, raid = weights()
+  local open = raid and w.open
+  if open and open.T + open.H + open.M + open.R == 0 then return "Raid " .. raid .. " has no open places" end
+end
+
 local function nextWords()
   local w = weights()
+  if fullWords() then return fullWords() end
   if not w then return "Next: 2 Copy names, check them on the website, 3 Paste answer." end
   return (w.title ~= "" and w.title .. " \194\183 best" or "Best") .. " for the open places first"
 end
@@ -632,6 +649,12 @@ local function bottomRight(b, x, y)
   b:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", -x, y)
 end
 
+local function scoresWide()
+  local most = 0
+  for _, name in pairs(SCORES) do most = math.max(most, U.Width(name, T.body)) end
+  return 2 * T.room + math.ceil(most) + 16  -- and the "v" of a list
+end
+
 -- row A: the tabs from the left, the three steps from the right, each in its own fixed place
 local function placeTop()
   local y, x = rowTop(), T.pad
@@ -700,7 +723,16 @@ local function settle()
     Raid.PlacePane(top, BASE + lower + (hubbed and 4 or 26))
   elseif recruit then
     status:SetPoint("TOPLEFT", T.pad, -(y + 32))
-    status:SetSize(wide - 2 * T.pad, 17)
+    -- which raid's scores: under the zone list, on line 1, which is the shorter for it; nothing below moves
+    local taken = 0
+    if scoresButton:IsShown() then
+      scoresButton:ClearAllPoints()
+      scoresButton:SetPoint("TOPRIGHT", body, "TOPRIGHT", -T.pad, -(y + 30))
+      scoresLabel:ClearAllPoints()
+      scoresLabel:SetPoint("TOPRIGHT", body, "TOPRIGHT", -T.pad - scoresWide() - T.gap, -(y + 32))
+      taken = scoresWide() + math.ceil(U.Width(scoresLabel:GetText(), T.body)) + 2 * T.gap
+    end
+    status:SetSize(wide - 2 * T.pad - taken, 17)
     status2:ClearAllPoints()
     status2:SetPoint("TOPLEFT", T.pad, -(y + 50))
     status2:SetSize(wide - 2 * T.pad, 15)
@@ -757,6 +789,7 @@ function paint()
   end
   list:SetHeight(math.max(1, n) * ROW)
   align(n)
+  if (line1 or "") == "" then line1 = fullWords() end
   status:SetText(line1 or "")
   status2:SetText(line2 or "")
   emptyHead:SetText(empty or "")
@@ -764,6 +797,13 @@ function paint()
   raidButton:SetText(o.label)
   raidButton:SetSize(raidWide(), T.high)
   set(raidButton, view == "search")
+  local both = store().weights and store().weights.raids
+  set(scoresLabel, both)
+  set(scoresButton, both)
+  if both then
+    scoresButton:SetText(SCORES[store().scoresRaid or 0])
+    scoresButton:SetSize(scoresWide(), T.low)
+  end
   set(searchButton, view == "search")
   set(inspectButton, view == "group")
   greys(o)
@@ -976,6 +1016,10 @@ local function show(what)
     set(raidButton, listing and view == "search")
     set(inspectButton, listing and view == "group")
     if clearButton then set(clearButton, what == "raid") end
+    if not listing then
+      set(scoresLabel, false)
+      set(scoresButton, false)
+    end
   end
   set(info, what ~= "list")
   set(status2, what == "box" or mine and what == "list")
@@ -1077,6 +1121,7 @@ local function readPaste()
     if #w.rows > 0 then
       w.at = time()
       SlowPatrolDB.weights = w
+      if not w.raids then SlowPatrolDB.scoresRaid = nil end
     end
     done[#done + 1] = #w.rows .. " scores read"
   end
@@ -1179,6 +1224,15 @@ local function pickRaid()
   end, o.label)
 end
 
+local function pickScores()
+  local options = {}
+  for i = 1, 3 do options[i] = { SCORES[i % 3], i % 3 } end  -- Raid 1, Raid 2, Both raids
+  U.Choose(scoresButton, options, function(raid)
+    store().scoresRaid = raid > 0 and raid or nil
+    paint()
+  end, SCORES[store().scoresRaid or 0])
+end
+
 -- the players and what is known about them; the fit scores stay
 local function clearList()
   if refusedInTour("Clear would forget the players and gear answers") then return end
@@ -1248,6 +1302,12 @@ local function buildRecruit()
   tabLine = U.Solid(body, T.accent, "OVERLAY")
   raidButton = button("All raids", pickRaid)
   local arrow = U.Text(raidButton, T.small, T.why)
+  arrow:SetPoint("RIGHT", -8, 0)
+  arrow:SetText("v")
+  scoresLabel = U.Text(body, T.body, T.label)
+  scoresLabel:SetText("Scores and open places of")
+  scoresButton = button(SCORES[0], pickScores)
+  arrow = U.Text(scoresButton, T.small, T.why)
   arrow:SetPoint("RIGHT", -8, 0)
   arrow:SetText("v")
   searchButton = button("1 Search", doSearch)

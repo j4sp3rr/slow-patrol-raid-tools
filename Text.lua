@@ -186,28 +186,54 @@ end
 
 local ROLES = { T = true, H = true, M = true, R = true }
 
--- {title, rows = {{role, class, spec, score, why}}, open = {T=n ...} or nil}, lines not read
+-- one "open" line or score line, from field `at` on, into list = {rows, open}; false when it is wrong
+local function scoreLine(list, f, at)
+  if T.Clean(f[at]) == "open" then
+    local open, good = { T = 0, H = 0, M = 0, R = 0 }, true
+    for k = at + 1, #f do
+      local role, n = T.Clean(f[k]):match("^([THMR])=(%d+)$")
+      if role then open[role] = tonumber(n) else good = false end
+    end
+    return good, open
+  end
+  local role, class, spec = T.Clean(f[at]), T.Clean(f[at + 1]), T.Clean(f[at + 2])
+  local score = tonumber(T.Clean(f[at + 3]):match("^%d+$"))
+  if #f ~= at + 4 or not ROLES[role] or class == "" or spec == "" or not score or score > 100 then return false end
+  list.rows[#list.rows + 1] = { role = role, class = class, spec = spec, score = score, why = cut(T.Clean(f[at + 4]), 60) }
+  return true
+end
+
+-- {title, rows = {{role, class, spec, score, why}}, open = {T=n ...} or nil, raids = {[1] = {rows, open}, [2] = ...}}, lines
+-- not read. The "N;<raid>;" lines are one raid's own list; raids is nil unless both raids have their open line
 function T.ParseWeights(s)
   if T.Kind(s) ~= "SPW1" then return nil end
   local all = lines(s)
   local out, bad = { title = T.Clean(fields(all[1])[2]), rows = {} }, 0
+  local raids = { { rows = {} }, { rows = {} } }
   for i = 2, #all do
     local f = fields(all[i])
-    if T.Clean(f[1]) == "open" then
-      out.open = { T = 0, H = 0, M = 0, R = 0 }
-      for k = 2, #f do
-        local role, n = T.Clean(f[k]):match("^([THMR])=(%d+)$")
-        if role then out.open[role] = tonumber(n) else bad = bad + 1 end
-      end
+    local list, at = out, 1
+    if T.Clean(f[1]) == "N" then
+      list, at = raids[({ ["1"] = 1, ["2"] = 2 })[T.Clean(f[2])] or 0], 3
+    end
+    if not list then
+      bad = bad + 1
     else
-      local role, class, spec, score = T.Clean(f[1]), T.Clean(f[2]), T.Clean(f[3]), tonumber(T.Clean(f[4]):match("^%d+$"))
-      if #f == 5 and ROLES[role] and class ~= "" and spec ~= "" and score and score <= 100 then
-        out.rows[#out.rows + 1] = { role = role, class = class, spec = spec, score = score, why = cut(T.Clean(f[5]), 60) }
-      else
-        bad = bad + 1
+      local good, open = scoreLine(list, f, at)
+      -- the combined open line keeps its readable parts, as ever; a raid's is taken whole or not at all
+      if open and (good or list == out) then list.open = open end
+      if not good then
+        local parts = 0
+        if open and list == out then
+          for k = 2, #f do
+            if not T.Clean(f[k]):match("^[THMR]=%d+$") then parts = parts + 1 end
+          end
+        end
+        bad = bad + math.max(parts, 1)
       end
     end
   end
+  if raids[1].open and raids[2].open then out.raids = raids end
   return out, bad
 end
 

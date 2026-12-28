@@ -421,6 +421,7 @@ local CHAPTERS = {
       small = "Pretend: no search goes out.",
       at = "recruit", show = recruits(false), point = main("search"), done = function() return U.Try(ns.Main, "Searched") end },
     { new = 2, words = "**2 Copy names**, paste them in the website's Pug helper, then **3 Paste answer** with what it gives back: their gear and fit show in the list.",
+      small = "With pugs for both Barrow raids pasted, Scores and open places of picks Raid 1, Raid 2 or Both raids.",
       at = "recruit", show = recruits(true), point = main("names") },
     { new = 2, words = "**Invite** or **Whisper** per row; Whisper sends the text under the list. The tabs **Whispers** and **Raid** show who wrote you and who is with you.",
       at = "recruit", show = recruits(true), point = main("row") },

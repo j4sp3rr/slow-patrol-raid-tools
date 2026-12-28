@@ -1,3 +1,8 @@
+# 1.2.0
+
+**Raid leaders**
+- Recruit shows the scores and open places of Raid 1, Raid 2 or both, when the website's text holds both raids
+
 # 1.1.0
 
 **Everyone**
