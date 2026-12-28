@@ -52,7 +52,7 @@ local boxText
 local body, hubbed, at
 local recruit, bosses, inspectButton  -- which of the two parts is built
 local scoresLabel, scoresButton       -- Recruit: which raid's scores and open places, when the paste holds both
-local SCORES = { [0] = "Both raids", "Raid 1", "Raid 2" }
+local SCORES = { "Raid 1", "Raid 2" }
 local lastView = "search"             -- the Recruit page's own view
 local whispered = {}  -- name -> last message sent, this session only
 local view = "search"
@@ -231,12 +231,26 @@ end
 -- what is saved, or the tour's invented stand-in for it
 local function store() return trial or SlowPatrolDB end
 
--- the pasted scores; with a raid chosen (Recruit, only when the paste holds both) that raid's own list and open places
-local function weights()
+-- the raid Recruit shows, when the paste holds both: the one picked by hand, else the first with an open place, else Raid 1
+local function scoresRaid()
   local s = store()
-  local w = s.weights
-  local raid = w and w.raids and w.raids[s.scoresRaid or 0]
-  if raid then return { title = w.title, rows = raid.rows, open = raid.open, at = w.at }, s.scoresRaid end
+  local raids = s.weights and s.weights.raids
+  if not raids then return nil end
+  if raids[s.scoresRaid or 0] then return s.scoresRaid end
+  local function open(n)
+    local o = raids[n].open
+    return o.T + o.H + o.M + o.R > 0
+  end
+  return not open(1) and open(2) and 2 or 1
+end
+
+-- the pasted scores; when they hold both raids, the shown raid's own list and open places
+local function weights()
+  local w, n = store().weights, scoresRaid()
+  if n then
+    local raid = w.raids[n]
+    return { title = w.title, rows = raid.rows, open = raid.open, at = w.at }, n
+  end
   return w
 end
 
@@ -801,7 +815,7 @@ function paint()
   set(scoresLabel, both)
   set(scoresButton, both)
   if both then
-    scoresButton:SetText(SCORES[store().scoresRaid or 0])
+    scoresButton:SetText(SCORES[scoresRaid()])
     scoresButton:SetSize(scoresWide(), T.low)
   end
   set(searchButton, view == "search")
@@ -1226,11 +1240,11 @@ end
 
 local function pickScores()
   local options = {}
-  for i = 1, 3 do options[i] = { SCORES[i % 3], i % 3 } end  -- Raid 1, Raid 2, Both raids
+  for i, name in ipairs(SCORES) do options[i] = { name, i } end
   U.Choose(scoresButton, options, function(raid)
-    store().scoresRaid = raid > 0 and raid or nil
+    store().scoresRaid = raid
     paint()
-  end, SCORES[store().scoresRaid or 0])
+  end, SCORES[scoresRaid()])
 end
 
 -- the players and what is known about them; the fit scores stay
@@ -1306,7 +1320,7 @@ local function buildRecruit()
   arrow:SetText("v")
   scoresLabel = U.Text(body, T.body, T.label)
   scoresLabel:SetText("Scores and open places of")
-  scoresButton = button(SCORES[0], pickScores)
+  scoresButton = button(SCORES[1], pickScores)
   arrow = U.Text(scoresButton, T.small, T.why)
   arrow:SetPoint("RIGHT", -8, 0)
   arrow:SetText("v")
