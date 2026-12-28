@@ -26,7 +26,7 @@ local EDGE = 12 + 34  -- left of a list, and right of it with the scroll bar
 local BASE = 10 + T.high + 10  -- the lowest line above the buttons
 local RAIDS = 114              -- Blizzard's own number for the raids category, the only one the addon names
 local ANSWER = 15              -- seconds a search may take (LFG Forever's limit; Blizzard has none)
-local RAID_NAMES = { "The Barrow Deeps", "Hyjal Summit", "Onyxia's Lair", "All raids" }  -- what the raid button can say: it keeps the widest
+
 local HEADS = {
   search = { "Name", "Level", "Role", "Spec", "Fit", "Gear", "BiS", "iLvl", "" },
   whispers = { "Name", "Level", "", "Spec", "Fit", "Gear", "BiS", "iLvl", "Their message" },
@@ -51,14 +51,13 @@ local boxText
 -- with Hub.lua: the gear check is the page Recruit and the raid night the page Bosses, both in body; at = which of them shows
 local body, hubbed, at
 local recruit, bosses, inspectButton  -- which of the two parts is built
-local scoresLabel, scoresButton       -- Recruit: which raid's scores and open places, when the paste holds both
+local scoresButton                    -- Recruit: Raid 1 or Raid 2, above the zone list
 local SCORES = { "Raid 1", "Raid 2" }
 local lastView = "search"             -- the Recruit page's own view
 local whispered = {}  -- name -> last message sent, this session only
 local view = "search"
 local found, hiddenResults, underLevel = {}, 0, 0  -- solo players of the last search in the client
--- our own search: running (the buttons wait), pending (answered, not read yet), ending of the last one, allFor (the raid "All raids" was
--- chosen over), single (one raid was searched)
+-- our own search: running (the buttons wait), pending (answered, not read yet), ending of the last one, label (the zone it searched)
 local search = { token = 0 }
 local greys, refresh, paint  -- written further down
 local trial, kept  -- the tour (LootTest.lua): invented results, scores, whispers and players in place of the saved ones; what was there
@@ -231,12 +230,23 @@ end
 -- what is saved, or the tour's invented stand-in for it
 local function store() return trial or SlowPatrolDB end
 
--- the raid Recruit shows, when the paste holds both: the one picked by hand, else the first with an open place, else Raid 1
+-- the zone Recruit is about: the one picked or last pasted, else the pasted groups', else the first
+local function zone()
+  return store().zone or Raid and Raid.Title and Text.ZoneOf(U.Try(Raid, "Title")) or Text.ZONES[1]
+end
+
+-- the website's text of that zone, or nil
+local function pasted()
+  local texts = store().texts
+  return texts and texts[zone()]
+end
+
+-- the raid Recruit shows, when the text holds both: the one picked by hand, else the first with an open place, else Raid 1
 local function scoresRaid()
-  local s = store()
-  local raids = s.weights and s.weights.raids
+  local raids = (pasted() or {}).raids
   if not raids then return nil end
-  if raids[s.scoresRaid or 0] then return s.scoresRaid end
+  local picked = (store().picked or {})[zone()]
+  if raids[picked or 0] then return picked end
   local function open(n)
     local o = raids[n].open
     return o.T + o.H + o.M + o.R > 0
@@ -244,9 +254,9 @@ local function scoresRaid()
   return not open(1) and open(2) and 2 or 1
 end
 
--- the pasted scores; when they hold both raids, the shown raid's own list and open places
+-- the zone's scores; when its text holds both raids, the shown raid's own list and open places
 local function weights()
-  local w, n = store().weights, scoresRaid()
+  local w, n = pasted(), scoresRaid()
   if n then
     local raid = w.raids[n]
     return { title = w.title, rows = raid.rows, open = raid.open, at = w.at }, n
@@ -497,35 +507,19 @@ local function activities()
   return list, raids
 end
 
--- the raid the open places are for: the pasted scores' title, else the pasted groups'
-local function raidTitle()
-  local w = weights()
-  local title = w and w.title ~= "" and w.title or Raid and Raid.Title and U.Try(Raid, "Title")
-  if title and title ~= "" then return title:match("^(.-), Raid") or title end
-end
-
--- -> {category, all = every id of it, title, mine = the ids of the raid the open places are for, name = as the game calls it,
--- label = what 1 Search will search}
+-- -> {category, title = the zone, mine = its ids in the game, label = the game's name for it, else the zone}
 local function raidChoice()
-  if trial then return { category = RAIDS, all = { 0 }, title = trial.raid, mine = { 0 }, name = trial.raid, own = not search.allFor,
-    label = search.allFor and "All raids" or trial.raid } end
+  local title = zone()
+  if trial then return { category = RAIDS, title = title, mine = { 0 }, label = title } end
   local list, raids = activities()
-  local title = raidTitle()
   local mine, category, name = Text.RaidIds(title, list)
-  category = category or raids and RAIDS or nil
-  local all = {}
-  for _, a in ipairs(list) do
-    if a.category == category then all[#all + 1] = a.id end
-  end
-  local own = mine and search.allFor ~= title
-  return { category = category, all = all, title = title, mine = mine, name = name, own = own and true or false,
-    label = own and name or "All raids" }
+  return { category = category or raids and RAIDS or nil, title = title, mine = mine, label = name or title }
 end
 
-local function offered(o) return o.category and #o.all > 0 end
+local function offered(o) return o.category and o.mine end
 
 local function unmatched(o)
-  if o.title and not o.mine and offered(o) then say(o.title .. " is not in the game's raid list: searching all raids.") end
+  if o.category and not o.mine then say((o.title .. " is not in the game's raid list") .. ".") end
 end
 
 -- ---------------------------------------------------------------- what the page says
@@ -546,9 +540,10 @@ end
 function greys(o)
   if not (searchButton and (not hubbed or at == "recruit")) then return end
   o = o or raidChoice()
-  local why = search.running and "Searching, at most 15 seconds" or not offered(o) and "The game offers no raid search here" or nil
+  local why = search.running and "Searching, at most 15 seconds" or not o.category and "The game offers no raid search here"
+    or not o.mine and (o.title .. " is not in the game's raid list") or nil
   U.Able(searchButton, why)
-  U.Able(raidButton, why)
+  U.Able(scoresButton, not scoresRaid() and "Only a text with two raids has a choice" or nil)
   U.Able(copyButton, listed == 0 and "The list is empty" or nil)
   U.Able(inspectButton, inspectWhy())
 end
@@ -569,10 +564,15 @@ local function fullWords()
   if open and open.T + open.H + open.M + open.R == 0 then return "Raid " .. raid .. " has no open places" end
 end
 
+-- what has to be said of the zone before anything else: no text for it, or the raid is full
+local function zoneWords()
+  if not weights() then return "No scores for " .. zone() .. ": paste its text from the website." end
+  return fullWords()
+end
+
 local function nextWords()
   local w = weights()
-  if fullWords() then return fullWords() end
-  if not w then return "Next: 2 Copy names, check them on the website, 3 Paste answer." end
+  if zoneWords() then return zoneWords() end
   return (w.title ~= "" and w.title .. " \194\183 best" or "Best") .. " for the open places first"
 end
 
@@ -601,12 +601,14 @@ local function paintSearch(o)
   if #players > 0 then return #players, line1 or nextWords(), counts(noPlace) end
   local head, text
   if search.running or search.pending or line1 then  -- the empty list says nothing that is not known
-  elseif not offered(o) then
+  elseif not o.category then
     head, text = "No players yet.", "Search in the game's own group finder; single players show up here."
+  elseif not o.mine then
+    head, text = "No players yet.", (o.title .. " is not in the game's raid list") .. "."
   elseif cleared then
     head, text = "Cleared.", "Press 1 Search, or More, Reread the last search."
   elseif search.ending == "answered" then
-    head, text = "Nobody is looking for " .. o.label .. " right now.", "Search again later" .. (search.single and ", or choose All raids." or ".")
+    head, text = "Nobody is looking for " .. (search.label or o.label) .. " right now.", "Search again later."
   else
     head, text = "No players yet.", "Press 1 Search. Single players looking for " .. o.label .. " show up here."
   end
@@ -643,15 +645,27 @@ end
 
 -- how wide the row of tabs and steps is
 local function need(label) return 2 * T.room + math.ceil(U.Width(label, T.body)) end
-local function raidWide()
-  local most = 0
-  for _, name in ipairs(RAID_NAMES) do most = math.max(most, U.Width(name, T.body)) end
+-- the zones of the list: the three, plus one of a text the website titled otherwise
+local function zones()
+  local out, more = { unpack(Text.ZONES) }, {}
+  for name in pairs(store().texts or {}) do
+    if name ~= Text.ZONES[1] and name ~= Text.ZONES[2] and name ~= Text.ZONES[3] then more[#more + 1] = name end
+  end
+  table.sort(more)
+  for _, name in ipairs(more) do out[#out + 1] = name end
+  return out
+end
+
+-- both lists are as wide as the widest thing either can say
+local function listWide()
+  local most = U.Width("One raid", T.body)
+  for _, name in ipairs(zones()) do most = math.max(most, U.Width(name, T.body)) end
   return 2 * T.room + math.ceil(most) + 16  -- and the "v" of a list
 end
 local function topRow()
   local labels = { "LFG search", "Whispers", "Raid", "1 Search", "2 Copy names", "3 Paste answer" }
   if not hubbed and Raid then labels[#labels + 1] = "Raid night" end
-  local width = 2 * T.pad + raidWide() + 20 + #labels * T.gap
+  local width = 2 * T.pad + listWide() + 20 + #labels * T.gap
   for _, label in ipairs(labels) do width = width + need(label) end
   return width
 end
@@ -661,12 +675,6 @@ local function rowTop() return hubbed and 8 or 36 end
 local function bottomRight(b, x, y)
   b:ClearAllPoints()
   b:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", -x, y)
-end
-
-local function scoresWide()
-  local most = 0
-  for _, name in pairs(SCORES) do most = math.max(most, U.Width(name, T.body)) end
-  return 2 * T.room + math.ceil(most) + 16  -- and the "v" of a list
 end
 
 -- row A: the tabs from the left, the three steps from the right, each in its own fixed place
@@ -685,11 +693,18 @@ local function placeTop()
       x = x + b.need + T.gap
     end
   end
+  -- the two lists at the far right, the raid above the zone; the three steps to their left
   local right = T.pad
-  for _, b in ipairs({ pasteButton, copyButton, searchButton, raidButton }) do
+  for i, b in ipairs({ scoresButton, raidButton }) do
+    b:ClearAllPoints()
+    b:SetPoint("TOPRIGHT", body, "TOPRIGHT", -right, -y - (i - 1) * (T.high + 4))
+    b:SetSize(listWide(), T.high)
+  end
+  right = right + listWide() + T.gap
+  for _, b in ipairs({ pasteButton, copyButton, searchButton }) do
     b:ClearAllPoints()
     b:SetPoint("TOPRIGHT", body, "TOPRIGHT", -right, -y)
-    right = right + (b == raidButton and raidWide() or b.need) + T.gap
+    right = right + b.need + T.gap
   end
 end
 
@@ -737,19 +752,11 @@ local function settle()
     Raid.PlacePane(top, BASE + lower + (hubbed and 4 or 26))
   elseif recruit then
     status:SetPoint("TOPLEFT", T.pad, -(y + 32))
-    -- which raid's scores: under the zone list, on line 1, which is the shorter for it; nothing below moves
-    local taken = 0
-    if scoresButton:IsShown() then
-      scoresButton:ClearAllPoints()
-      scoresButton:SetPoint("TOPRIGHT", body, "TOPRIGHT", -T.pad, -(y + 30))
-      scoresLabel:ClearAllPoints()
-      scoresLabel:SetPoint("TOPRIGHT", body, "TOPRIGHT", -T.pad - scoresWide() - T.gap, -(y + 32))
-      taken = scoresWide() + math.ceil(U.Width(scoresLabel:GetText(), T.body)) + 2 * T.gap
-    end
-    status:SetSize(wide - 2 * T.pad - taken, 17)
+    local room = wide - 2 * T.pad - listWide() - T.gap  -- the zone list stands beside the two lines
+    status:SetSize(room, 17)
     status2:ClearAllPoints()
     status2:SetPoint("TOPLEFT", T.pad, -(y + 50))
-    status2:SetSize(wide - 2 * T.pad, 15)
+    status2:SetSize(room, 15)
     local top = y + 68
     head:SetPoint("TOPLEFT", T.pad, -top)
     head:SetSize(wide - EDGE, ROW)
@@ -803,21 +810,15 @@ function paint()
   end
   list:SetHeight(math.max(1, n) * ROW)
   align(n)
-  if (line1 or "") == "" then line1 = fullWords() end
+  if (line1 or "") == "" then line1 = zoneWords() end
   status:SetText(line1 or "")
   status2:SetText(line2 or "")
   emptyHead:SetText(empty or "")
   emptyText:SetText(text or "")
-  raidButton:SetText(o.label)
-  raidButton:SetSize(raidWide(), T.high)
-  set(raidButton, view == "search")
-  local both = store().weights and store().weights.raids
-  set(scoresLabel, both)
-  set(scoresButton, both)
-  if both then
-    scoresButton:SetText(SCORES[scoresRaid()])
-    scoresButton:SetSize(scoresWide(), T.low)
-  end
+  raidButton:SetText(o.title)
+  scoresButton:SetText(SCORES[scoresRaid()] or "One raid")
+  set(raidButton, true)
+  set(scoresButton, true)
   set(searchButton, view == "search")
   set(inspectButton, view == "group")
   greys(o)
@@ -941,7 +942,6 @@ local function finish(text)
   say(text)
 end
 
-
 local function step()
   if not run then return end
   if InCombatLockdown() then return finish("Stopped: in combat") end
@@ -1027,13 +1027,10 @@ local function show(what)
     set(copyButton, tabs)
     set(pasteButton, tabs or mine and what == "box" and boxNames)
     set(searchButton, listing and view == "search")
-    set(raidButton, listing and view == "search")
+    set(raidButton, listing)
+    set(scoresButton, listing)
     set(inspectButton, listing and view == "group")
     if clearButton then set(clearButton, what == "raid") end
-    if not listing then
-      set(scoresLabel, false)
-      set(scoresButton, false)
-    end
   end
   set(info, what ~= "list")
   set(status2, what == "box" or mine and what == "list")
@@ -1134,8 +1131,10 @@ local function readPaste()
     bad = bad + notRead
     if #w.rows > 0 then
       w.at = time()
-      SlowPatrolDB.weights = w
-      if not w.raids then SlowPatrolDB.scoresRaid = nil end
+      local to_ = Text.ZoneOf(w.title) or zone()
+      SlowPatrolDB.texts = SlowPatrolDB.texts or {}
+      SlowPatrolDB.texts[to_], SlowPatrolDB.zone = w, to_
+      if not w.raids and SlowPatrolDB.picked then SlowPatrolDB.picked[to_] = nil end
     end
     done[#done + 1] = #w.rows .. " scores read"
   end
@@ -1206,17 +1205,20 @@ local function doSearch()
   end
   if refusedInTour("1 Search would search the game's group finder") or search.running then return end
   local o = raidChoice()
-  if not offered(o) then return greys(o) end
+  if not offered(o) then
+    unmatched(o)
+    return greys(o)
+  end
   local all, s = languages(), search
   s.token = s.token + 1
   s.running, s.pending, s.ending, s.why = true, false, nil, nil
-  s.label, s.single, s.own = o.label, o.own, not all
+  s.label, s.own = o.label, not all
   local token = s.token
   say("")
   unmatched(o)
   -- categoryID, filter, preferred filters, languages, cross-faction, advanced filter, activities: as Blizzard's own Browse tab
   tell("asked")
-  if not pcall(C_LFGList.Search, o.category, 0, 0, all, false, nil, o.own and o.mine or o.all) then return ended("refused") end
+  if not pcall(C_LFGList.Search, o.category, 0, 0, all, false, nil, o.mine) then return ended("refused") end
   C_Timer.After(ANSWER, function()
     if s.token ~= token or not s.running then return end
     s.running, s.ending = false, "noanswer"
@@ -1227,22 +1229,23 @@ local function doSearch()
   paint()
 end
 
-local function pickRaid()
-  local o = raidChoice()
+local function pickZone()
   local options = {}
-  if o.mine then options[1] = { o.name, true } end
-  options[#options + 1] = { "All raids", false }
-  U.Choose(raidButton, options, function(own)
-    search.allFor = not own and o.title or nil
+  for i, name in ipairs(zones()) do options[i] = { name, name } end
+  U.Choose(raidButton, options, function(name)
+    store().zone = name
+    say("")
+    unmatched(raidChoice())
     paint()
-  end, o.label)
+  end, zone())
 end
 
 local function pickScores()
   local options = {}
   for i, name in ipairs(SCORES) do options[i] = { name, i } end
   U.Choose(scoresButton, options, function(raid)
-    store().scoresRaid = raid
+    store().picked = store().picked or {}
+    store().picked[zone()] = raid
     paint()
   end, SCORES[scoresRaid()])
 end
@@ -1314,16 +1317,15 @@ local function buildRecruit()
   views.group = button("Raid", function() switch("group") end)
   views.raid = Raid and not hubbed and button("Raid night", function() view = "raid" say("") showList() end) or nil
   tabLine = U.Solid(body, T.accent, "OVERLAY")
-  raidButton = button("All raids", pickRaid)
-  local arrow = U.Text(raidButton, T.small, T.why)
-  arrow:SetPoint("RIGHT", -8, 0)
-  arrow:SetText("v")
-  scoresLabel = U.Text(body, T.body, T.label)
-  scoresLabel:SetText("Scores and open places of")
-  scoresButton = button(SCORES[1], pickScores)
-  arrow = U.Text(scoresButton, T.small, T.why)
-  arrow:SetPoint("RIGHT", -8, 0)
-  arrow:SetText("v")
+  local function list_(words, pick)
+    local b = button(words, pick)
+    local arrow = U.Text(b, T.small, T.why)
+    arrow:SetPoint("RIGHT", -8, 0)
+    arrow:SetText("v")
+    return b
+  end
+  raidButton = list_(Text.ZONES[1], pickZone)
+  scoresButton = list_("One raid", pickScores)
   searchButton = button("1 Search", doSearch)
   copyButton = button("2 Copy names", copyNames)
   pasteButton = button("3 Paste answer", paste)
@@ -1383,10 +1385,6 @@ local function build()
   backButton = U.Button(body, "Back to the list", back)
   status2:Hide()
   backButton:Hide()
-  U.On(CreateFrame("Frame", nil, win), "OnHide", function()
-    if not win:IsShown() then search.allFor = nil end  -- "All raids" holds until the window closes
-  end)
-
   hubbed = Hub and U.Try(Hub, "Build", win, {
     body = body,
     -- "recruit", "bosses" or nil (another page): builds the part when it is first asked for
@@ -1486,6 +1484,7 @@ ns.Main = {
         search = search, hidden = hiddenResults, under = underLevel }
     end
     trial = data
+    data.texts, data.zone, data.picked = { [data.raid] = data.weights }, data.raid, {}
     found, inspected, whispered, cleared, search = {}, {}, {}, false, { token = 0 }
     hiddenResults, underLevel, view, lastView = 0, 0, "search", "search"
     readSearch()
@@ -1712,9 +1711,18 @@ U.On(events, "OnEvent", function(_, event, first, ...)
     ns.PlaceMinimap()
     if type(SlowPatrolDB.font) == "string" then U.Face(SlowPatrolDB.font) end
     Text.Prune(SlowPatrolDB.results, time())
-    local w = SlowPatrolDB.weights
-    if not (type(w) == "table" and type(w.rows) == "table" and time() - (w.at or 0) <= 7 * 24 * 3600) then
+    for _, key in ipairs({ "texts", "picked" }) do
+      SlowPatrolDB[key] = type(SlowPatrolDB[key]) == "table" and SlowPatrolDB[key] or {}
+    end
+    local texts, old = SlowPatrolDB.texts, SlowPatrolDB.weights  -- old: 1.1.0 kept one text, it becomes its own zone's
+    if type(old) == "table" then
+      local its = Text.ZoneOf(type(old.title) == "string" and old.title or nil) or Text.ZONES[1]
+      texts[its] = texts[its] or old
+      SlowPatrolDB.zone = SlowPatrolDB.zone or its
       SlowPatrolDB.weights = nil
+    end
+    for name, w in pairs(texts) do
+      if not (type(w) == "table" and type(w.rows) == "table" and time() - (w.at or 0) <= 7 * 24 * 3600) then texts[name] = nil end
     end
     if TooltipDataProcessor and Enum and Enum.TooltipDataType then
       TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Unit, onTooltip)

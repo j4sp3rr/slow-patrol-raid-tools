@@ -75,6 +75,18 @@ end
 
 local function bareName(s) return (tostring(s or ""):lower():gsub("^the ", ""):gsub("[^%w]", "")) end
 
+T.ZONES = { "The Barrow Deeps", "Hyjal Summit", "Onyxia's Lair" }  -- Recruit's zone list, as the website titles its texts
+
+-- "The Barrow Deeps, Raid 1" -> "The Barrow Deeps", spelled as in ZONES when it is one of them; nil without a title
+function T.ZoneOf(title)
+  local name = title and (title:match("^(.-), Raid") or title)
+  if not name or bareName(name) == "" then return nil end
+  for _, zone in ipairs(T.ZONES) do
+    if bareName(zone) == bareName(name) then return zone end
+  end
+  return name
+end
+
 -- The game's activities for the raid the website names ("The Barrow Deeps, Raid 1"): the same name whatever the case, a leading "the" and the
 -- punctuation. list: {id, category, fullName, shortName}. -> the ids, their category (that of the first match), its name in the game; nil
 function T.RaidIds(title, list)

@@ -1,7 +1,7 @@
 # 1.1.1
 
 **Raid leaders**
-- Recruit shows the scores and open places of Raid 1 or Raid 2, when the website's text holds both raids
+- Recruit: the zone and the raid are two lists at the right. Every zone keeps its pasted text, and with two raids you pick Raid 1 or Raid 2. All raids is gone
 
 **Loot masters**
 - Closed votes of the evening stay on the Loot page after a /reload
