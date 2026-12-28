@@ -1904,8 +1904,10 @@ local function again()
   if V.testing then return end
   V.Reopen()
   for _, vote in ipairs(V.votes) do
-    if vote.mine then V.Answer(vote, vote.mine) end  -- it may not have been sent any more
-    U.Try(V, "Apply", vote)
+    if not vote.closed or waits(vote) then
+      if vote.mine then V.Answer(vote, vote.mine) end  -- it may not have been sent any more
+      U.Try(V, "Apply", vote)
+    end
   end
   if #V.votes > 0 and not ticking then ticking = true tick() end
 end
@@ -1918,15 +1920,16 @@ function V.Loaded(shared)
   SlowPatrolData = nil
   if type(data) == "table" and type(data.text) == "string" and type(data.mark) == "string" then site = data end
   for _, k in ipairs({ "entries", "fromSite" }) do db[k] = type(db[k]) == "table" and db[k] or {} end
-  local running = {}
+  local kept, running = {}, false
   for _, vote in ipairs(type(db.seen) == "table" and db.seen or {}) do
-    if type(vote) == "table" and type(vote.till) == "number" and (not vote.closed and vote.till > V.Now()
-      or waits(vote) and V.Now() - vote.till < 12 * 3600) then  -- a request still waits, also over a /reload
+    if type(vote) == "table" and type(vote.till) == "number" and V.Now() - vote.till < 12 * 3600 then  -- the evening's closed ones stay on the Loot page
       vote.ends = GetTime() + vote.till - V.Now()
-      running[#running + 1] = vote
+      vote.closed = vote.closed or vote.till <= V.Now()
+      running = running or not vote.closed or waits(vote)  -- a request still waits, also over a /reload
+      kept[#kept + 1] = vote
     end
   end
-  db.seen = running
+  db.seen = kept
   -- a copy received by an older version holds the lines it could not read
   local s = db.settings
   if type(s) == "table" and s.lines and not s.rules then
@@ -1934,7 +1937,7 @@ function V.Loaded(shared)
     db.settings.v = s.v
   end
   V.Use(db)
-  if #running > 0 then C_Timer.After(3, again) end
+  if running then C_Timer.After(3, again) end
   if has(C_ChatInfo, "RegisterAddonMessagePrefix") then
     C_ChatInfo.RegisterAddonMessagePrefix(RECORD)
     C_ChatInfo.RegisterAddonMessagePrefix(VOTE)
