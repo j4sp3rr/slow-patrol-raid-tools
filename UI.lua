@@ -240,7 +240,7 @@ local function paint(b)
   if b.arrow then  -- a list: the arrow turns while it is open
     local hex = not b.usable and T.grey or b.open and T.accent or T.text
     if ns.textures then
-      b.arrow:SetTexture(DIR .. (b.open and "up" or "down") .. ".tga")
+      b.arrow:SetTexture(DIR .. (b.open and "chevup" or "chevdown") .. ".tga")
       b.arrow:SetVertexColor(rgb(hex))
     else
       b.arrow:SetText(b.open and "^" or "v")

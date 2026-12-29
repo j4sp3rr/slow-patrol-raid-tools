@@ -2160,7 +2160,7 @@ local function build()
       write(self, t)
       self:SetSize(wide, T.high)
     end
-    x = x + w + 2 + wide + 6
+    x = x + w + 2 + wide + 4
     return b, label
   end
   local function people(key, self)
@@ -2169,15 +2169,15 @@ local function build()
       M.Draw()
     end, self.current)
   end
-  win.collector, win.collectorL = choice("Collector", 96, function(self) people("collector", self) end)
-  win.disenchanter, win.disenchanterL = choice("Disenchanter", 96, function(self) people("de", self) end)
+  win.collector, win.collectorL = choice("Collector", 107, function(self) people("collector", self) end)
+  win.disenchanter, win.disenchanterL = choice("Disenchanter", 107, function(self) people("de", self) end)
   win.votetime = V.SecsField(now, M.Paint)
   local w = U.Width("Vote time", T.small) + 2
   win.votetimeL = text(now, T.small, T.label, x, y + 6, w)
   win.votetimeL:SetText("Vote time")
   win.votetime.holder:SetPoint("TOPLEFT", x + w + 2, -y)
   win.votetime.holder:SetSize(44, T.high)
-  text(now, T.small, T.label, x + w + 50, y + 6, 12):SetText("s")
+  text(now, T.small, T.label, x + w + 48, y + 6, 12):SetText("s")
 
   win.scroll = U.Scroll(now)
   win.scroll:SetPoint("TOPLEFT", 6, -LISTTOP)

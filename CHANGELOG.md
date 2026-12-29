@@ -2,7 +2,7 @@
 
 **Everyone**
 - A button that opens a list has its arrow in a part of its own, turned over while the list is open
-- Boss bar: the buttons stand in three straight columns, the tank buttons fill their line, Windows and All are equally wide and their text is level with them. A list button's edge lights up under the mouse
+- Boss bar: the buttons stand in three straight columns where they fit, the tank buttons fill their line, Windows and All are equally wide and their text is level with them. A list button's edge lights up under the mouse
 - Drag the arrow in the lower right corner of Standings to show more or fewer lines, of Raid control to make it taller
 
 **Raid leaders**

@@ -2741,18 +2741,13 @@ local function buildBar()
     bar.row[line] = bar.row[line] or {}
     table.insert(bar.row[line], bar[b[1]])
   end
-  for key, longest in pairs({ groups = "Set up groups" .. DOT .. "88", invite = "Invite missing" .. DOT .. "88" }) do
-    local b, words = bar[key], bar[key]:GetText()
-    b.first = nil  -- as wide as it ever gets: no column moves when a number comes
-    b:SetText(longest)
-    b:SetText(words)
-  end
+  bar.groups.longest, bar.invite.longest = "Set up groups" .. DOT .. "88", "Invite missing" .. DOT .. "88"
   bar.line = U.Text(bar, T.small, T.text, true)
   bar.line:SetPoint("LEFT", bar, "TOPLEFT", 10, -BAR.LINE - 2 - T.high / 2)
   if bar.line.SetMaxLines then bar.line:SetMaxLines(2) end
   bar.windows = U.Drop(button(bar, "Windows", function(self) U.Try(ns.Hub, "Windows", self) end))
   bar.windows:SetPoint("TOPRIGHT", -10, -BAR.LINE - 2)
-  for _, y in ipairs({ BAR.TANKS - 2, BAR.OWN - 3, BAR.NOTES - 4 }) do
+  for _, y in ipairs({ BAR.TANKS - 2, BAR.OWN - 2, BAR.NOTES - 4 }) do
     local rule = U.Line(bar, T.rule)
     rule:SetPoint("TOPLEFT", 1, -y)
     rule:SetPoint("TOPRIGHT", -1, -y)
@@ -2993,22 +2988,46 @@ function R.ReadyState(finished)
   R.Paint()
 end
 
--- the two lines of buttons share three columns, each as wide as its wider button needs; what is left is shared
+-- what a button needs once its number has come
+function R.Reserve(b)
+  return math.max(b.need, b.longest and U.Width(b.longest, T.body) + 2 * T.room + (b.picture and T.icon + 4 or 0) or 0)
+end
+
+local function sum(line, of)
+  local all = T.gap * (#line - 1)
+  for _, b in ipairs(line) do all = all + of(b) end
+  return all
+end
+
+local function set(b, line, x, wide)
+  b:SetPoint("TOPLEFT", x, -40 - (line - 1) * (T.high + 4))
+  b.given = wide
+  b:SetWidth(wide)
+  return x + wide + T.gap
+end
+
+-- The bar is as wide as the words of now make it. The two lines share three columns when those, with room for the numbers, fit
+-- the width without numbers with at least 5 (else 10) beside the words; if not, each line divides the width by itself.
+local LEAST_ROOM = 5
 function Ord.columns()
-  local wides, all = {}, 2 * T.gap
+  local first, now = function(b) return b.first end, function(b) return b.need end
+  local cols, total = {}, 2 * T.gap
+  for _, r in ipairs(bar.row) do bar.wide = math.max(bar.wide, sum(r, now) + 20) end
   for k, b in ipairs(bar.row[1]) do
-    wides[k] = math.max(b.need, bar.row[2][k].need)
-    all = all + wides[k]
+    cols[k] = math.max(R.Reserve(b), R.Reserve(bar.row[2][k]))
+    total = total + cols[k]
   end
-  bar.wide = math.max(bar.wide, all + 20)
-  local more, x = (bar.wide - 20 - all) / #wides, 10
-  for k, wide in ipairs(wides) do
-    for line, r in ipairs(bar.row) do
-      r[k]:SetPoint("TOPLEFT", x, -40 - (line - 1) * (T.high + 4))
-      r[k].given = wide + more
-      r[k]:SetWidth(r[k].given)
-    end
-    x = x + wide + more + T.gap
+  local font = U.Width("Set up groups", T.body)
+  if bar.decided ~= font then  -- once for a font, so that nothing jumps while in use
+    local least = BAR.W
+    for _, r in ipairs(bar.row) do least = math.max(least, sum(r, first) + 20) end
+    bar.decided, bar.shared = font, total - (least - 20) <= 6 * (T.room - LEAST_ROOM)
+  end
+  local inner = bar.wide - 20
+  for line, r in ipairs(bar.row) do
+    local want = sum(r, R.Reserve) - inner <= 2 * #r * (T.room - LEAST_ROOM) and R.Reserve or now
+    local more, x = (inner - (bar.shared and total or sum(r, want))) / #r, 10
+    for k, b in ipairs(r) do x = set(b, line, x, (bar.shared and cols[k] or want(b)) + more) end
   end
 end
 
