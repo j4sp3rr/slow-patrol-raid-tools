@@ -10,7 +10,7 @@
 - Officers: the window Addon check names who in the raid has no addon or an older version (`/sp who`, a line on Overview, the list Windows)
 
 **Loot masters**
-- Game crashed? Votes that were not awarded yet come back from the raiders' addons and run again for a moment
+- Game crashed? Votes that were not awarded yet come back from the raiders' addons and run again for a moment; pugs without the addon are told once to roll again
 
 # 1.1.1
 

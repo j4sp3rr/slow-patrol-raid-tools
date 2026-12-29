@@ -449,9 +449,13 @@ function M.BringBack()
   local one, words = #names == 1, table.concat(names, ", ")
   say(("%d %s back after the crash: %s. %s again for a moment."):format(#names, one and "vote is" or "votes are", words,
     one and "It runs" or "They run"))
-  local function whisper()
-    if #V.Without() == 0 then return end
-    V.Say((#words > 150 and #names .. " items" or words) .. ": the vote runs again, whisper your answer once more.")
+  local function whisper()  -- one line, and only when somebody here has no addon
+    local lacks, pugs = V.Without()
+    local pug = false
+    for _, name in ipairs(pugs) do pug = pug or not V.HasAddon(name) end
+    if #lacks == 0 and not pug then return end
+    V.Say((#words > 150 and #names .. " items" or words) .. ": the vote runs again"
+      .. (#lacks > 0 and ", whisper your answer once more." or ".") .. (pug and " Pugs without the addon: roll again." or ""))
   end
   if V.AskNew() then C_Timer.After(5, whisper) else whisper() end
   start()

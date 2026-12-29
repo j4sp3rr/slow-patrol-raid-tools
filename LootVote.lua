@@ -1517,6 +1517,8 @@ function V.Heard(prefix, sender)
   if name then talks[sender], talks[name] = true, true end
 end
 
+function V.HasAddon(name) return talks[name] and true or false end
+
 -- -> the guild members here without the addon, the pugs (they roll, addon or not), and who was never asked
 function V.Without()
   if V.fake then return { "" }, { "" }, {} end
