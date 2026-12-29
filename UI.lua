@@ -978,6 +978,157 @@ function U.Scroll(parent)
   return s
 end
 
+-- ---------------------------------------------------------------- windows the player can make larger
+
+local GRIP = 30
+local grips = {}  -- the windows that have one
+
+local function screen()
+  return (UIParent.GetWidth and UIParent:GetWidth() or 99999) / size, (UIParent.GetHeight and UIParent:GetHeight() or 99999) / size
+end
+
+local function saved(w)
+  local s, least = w.store[w.key .. "Size"], w.sizer.o.least
+  if type(s) == "table" and type(s.w) == "number" and type(s.h) == "number" and s.w >= least[1] and s.h >= least[2] then return s end
+end
+
+-- the size to draw now: the chosen one or the first, never over the screen, never under the least; the words of an open page win
+function U.SizeOf(w)
+  local o, s = w.sizer.o, saved(w)
+  local sw, sh = screen()
+  local wide = math.max(o.least[1], math.min(s and s.w or o.first[1], sw))
+  local high = math.max(o.least[2], math.min(s and s.h or o.first[2], sh))
+  if o.tall then wide = o.first[1] end
+  if o.need then wide = math.max(wide, o.need()) end
+  return wide, high
+end
+
+local function fit(w)
+  local left, top = w.placed and w:GetLeft(), w.placed and w:GetTop()
+  if left and top then  -- hung from its top left corner, so that only the other edges move
+    w:ClearAllPoints()
+    w:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, top)
+  end
+  w.sizer.o.apply(U.SizeOf(w))
+end
+
+-- what letting go of the grip does; wide nil: the width was not dragged, the chosen one stays
+function U.Resize(w, wide, high)
+  local o, was = w.sizer.o, saved(w)
+  local sw, sh = screen()
+  wide = wide or was and was.w or o.first[1]
+  w.store[w.key .. "Size"] = { w = math.floor(math.max(o.least[1], math.min(wide, sw)) + .5), h = math.floor(math.max(o.least[2], math.min(high, sh)) + .5) }
+  fit(w)
+end
+
+function U.Sized()
+  for _, w in ipairs(grips) do
+    if w.store[w.key .. "Size"] ~= nil then return true end
+  end
+  return false
+end
+
+function U.FirstSizes()
+  for _, w in ipairs(grips) do
+    w.store[w.key .. "Size"] = nil
+    fit(w)
+  end
+end
+
+-- ends a drag, also one that is cut short
+function U.GripStop(w)
+  local g = w.sizer
+  if not (g and g.from) then return end
+  local from = g.from
+  g.from, w.sizing = nil, nil
+  g:SetScript("OnUpdate", nil)
+  w:StopMovingOrSizing()
+  local wide, high = w:GetWidth(), w:GetHeight()
+  U.Keep(w)
+  g.paint()
+  if wide == from[1] and high == from[2] then return end  -- a click without dragging
+  U.Resize(w, wide ~= from[1] and wide or nil, high)
+end
+
+-- o: first, least = {wide, high}; tall: only taller; apply(wide, high) sets the size and places the parts; need(): the least width now
+function U.Grip(w, o)
+  local g = CreateFrame("Frame", nil, w)
+  w.sizer, g.o = g, o
+  grips[#grips + 1] = w
+  w.still = true  -- a resized window stays where it is and pushes no other
+  g:SetSize(GRIP, GRIP)
+  g:SetPoint("BOTTOMRIGHT")
+  if g.SetFrameLevel and w.GetFrameLevel then g:SetFrameLevel(w:GetFrameLevel() + 10) end
+  g:EnableMouse(true)
+  local mark
+  if ns.textures then
+    mark = texture(g, o.tall and "gripv" or "grip", "OVERLAY")
+    mark:SetSize(T.icon, T.icon)
+  else
+    mark = U.Text(g, T.small, T.why)
+    mark:SetText(o.tall and "^v" or "<>")
+  end
+  mark:SetPoint("BOTTOMRIGHT", -5, 5)
+  g.mark = mark
+  function g.paint()
+    local hex = (g.over or g.from) and T.accent or T.why
+    if ns.textures then mark:SetVertexColor(rgb(hex)) else U.Ink(mark, hex) end
+  end
+  g.paint()
+  U.On(g, "OnEnter", function()
+    g.over = true
+    g.paint()
+    GameTooltip:SetOwner(g, "ANCHOR_TOP")
+    GameTooltip:SetText(o.tall and "Drag: show more or fewer lines" or "Drag: make this window larger or smaller")
+    GameTooltip:Show()
+  end)
+  U.On(g, "OnLeave", function()
+    g.over = false
+    g.paint()
+    GameTooltip:Hide()
+  end)
+  U.On(g, "OnMouseDown", function(_, button)
+    if button and button ~= "LeftButton" then return end
+    if not (w.StartSizing and w.SetResizable) then return end
+    local left, top = w:GetLeft(), w:GetTop()
+    if not (left and top) then return end
+    w:ClearAllPoints()
+    w:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, top)
+    local sw = screen()
+    local least, room = o.least[1], math.max(o.least[1], sw - left)  -- to the edge of the screen: it cannot grow off it
+    if o.need then least = math.max(least, o.need()) room = math.max(room, least) end
+    if o.tall then least, room = w:GetWidth(), w:GetWidth() end
+    local high = math.max(o.least[2], top)
+    w:SetResizable(true)
+    if w.SetResizeBounds then w:SetResizeBounds(least, o.least[2], room, high) elseif w.SetMinResize then w:SetMinResize(least, o.least[2]) w:SetMaxResize(room, high) end
+    g.from, w.sizing = { w:GetWidth(), w:GetHeight() }, true
+    g.paint()
+    w:StartSizing("BOTTOMRIGHT")
+    if not o.follow then return end
+    local wide, tall
+    g:SetScript("OnUpdate", function()  -- parts whose sizes are worked out follow the mouse; only when the size changed
+      if w:GetWidth() == wide and w:GetHeight() == tall then return end
+      wide, tall = w:GetWidth(), w:GetHeight()
+      U.Try(U, "Follow", o, wide, tall)
+    end)
+  end)
+  U.On(g, "OnMouseUp", function() U.GripStop(w) end)
+  local watch = CreateFrame("Frame", nil, w)  -- leaves the window's own scripts alone
+  U.On(watch, "OnShow", function() fit(w) end)  -- the screen or the Size may be another by now
+  U.On(watch, "OnHide", function() U.GripStop(w) end)
+  if not U.screenWatch then
+    U.screenWatch = CreateFrame("Frame")
+    for _, event in ipairs({ "DISPLAY_SIZE_CHANGED", "UI_SCALE_CHANGED" }) do pcall(U.screenWatch.RegisterEvent, U.screenWatch, event) end
+    U.On(U.screenWatch, "OnEvent", function()
+      for _, x in ipairs(grips) do fit(x) end
+    end)
+  end
+  fit(w)
+  return g
+end
+
+function U.Follow(o, wide, high) o.follow(wide, high) end
+
 -- the size of all windows. Returns the size now, and nil plus the limits when the one asked for cannot be used
 function U.Scale(new)
   if type(new) ~= "number" or not (new >= MIN and new <= MAX) then return nil, size, MIN, MAX end
@@ -985,6 +1136,7 @@ function U.Scale(new)
   for _, w in ipairs(windows) do
     w:SetScale(size)
     place(w)
+    if w.sizer then fit(w) end
   end
   for _, w in ipairs(windows) do
     if w.displaced and w:IsShown() then U.Clear(w) end  -- only what the rule had moved: the others stay where they were opened
