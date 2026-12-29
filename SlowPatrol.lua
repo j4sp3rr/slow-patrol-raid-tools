@@ -57,7 +57,7 @@ local view = "search"
 local found, hiddenResults, underLevel = {}, 0, 0  -- solo players of the last search in the client
 -- our own search: running (the buttons wait), pending (answered, not read yet), ending of the last one, label (the zone it searched)
 local search = { token = 0 }
-local greys, refresh, paint  -- written further down
+local greys, refresh, paint, room  -- written further down
 local trial, kept  -- the tour (LootTest.lua): invented results, scores, whispers and players in place of the saved ones; what was there
 
 -- no Tour to ask: still nothing goes out
@@ -426,7 +426,7 @@ local function align(n)
     else  -- after the buttons: the result of the raid list, "Their message" of the whispers
       local at = x + (view == "group" and whisper + T.gap or invite + whisper + 2 * T.gap + 4)
       if view == "group" then wide = math.max(wide, EDGE + at + width) end
-      local room = wide - EDGE - at
+      local room = room() - EDGE - at
       put(heads.result, at, 0, room)
       for i, cells in ipairs(lines) do
         local y = -(i - 1) * ROW
@@ -734,15 +734,17 @@ local function placeTop()
   end
 end
 
+-- how wide the page is now: the window with pages may be wider than what is needed
+function room()
+  return hubbed and U.Try(Hub, "Size", wide) or wide
+end
+
 -- Gives the window its width and stacks everything in it.
 local function settle()
   local raid, boxed = showing == "raid", showing == "box"
-  if hubbed then
-    wide = U.Try(Hub, "Size", wide) or wide
-  else
-    if recruit then wide = math.max(wide, topRow()) end
-    win:SetSize(wide, T.tall)
-  end
+  if recruit and not hubbed then wide = math.max(wide, topRow()) end
+  if not hubbed then win:SetSize(wide, T.tall) end
+  local wide = room()
   local z = hubbed and 8 or 10  -- row Z and the buttons of the box, from the bottom
   local y = rowTop()
   if recruit then placeTop() end
@@ -807,10 +809,10 @@ local function settle()
 end
 
 local function paintRaid()
-  local text, wanted, right = Raid.PaintPane(wide)
-  if wanted > wide then
+  local text, wanted, right = Raid.PaintPane(room())
+  if wanted > room() then
     wide = wanted
-    text, wanted, right = Raid.PaintPane(wide)
+    text, wanted, right = Raid.PaintPane(room())
   end
   corner = right
   info:SetText(text)
@@ -1496,10 +1498,12 @@ local function build()
       return out
     end,
     combat = function() greys() end,
+    redraw = function() if body:IsShown() then paint() end end,
   }) == true
   if hubbed then
     close:SetSize(T.high, T.high)
-    wide = U.Try(Hub, "Size", 0) or wide
+    local _, needed = U.Try(Hub, "Size", 0)
+    wide = needed or wide
   end
 
   if not hubbed then

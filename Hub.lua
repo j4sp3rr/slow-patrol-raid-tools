@@ -277,7 +277,8 @@ local win, shell, chrome, sub, pasteButton, reason
 local frames, painters = {}, {}
 local nav, barButtons, role = {}, {}, {}
 local current, boxed, note, ticking
-local content, barNeed = WIDE - LEFT, 0
+local content, barNeed = WIDE - LEFT, 0  -- how wide a page is now
+local needed = content  -- what the pages asked for: never less again. Pages are built this wide; a wider window leaves room
 local chosen, picked  -- the line chosen on Tonight and on Loot
 
 local function try(part, name, ...) return U.Try(part, name, ...) end
@@ -789,7 +790,7 @@ end
 
 local VOTES, ITEM, RES = 290, 44, 22
 local COLS = { { "Name", 0, 205 }, { "Answer", 211, 130 }, { "PR", 347, 42 }, { "Roll", 395, 36 }, { "", 437, 60 } }
-local ANS = HIGH - 100  -- the list and the result; under them what is yours and the officer's buttons
+local ANS = HIGH - 100  -- follows the window's height; the list and the result; under them what is yours and the officer's buttons
 
 local function buildLoot()
   local f = frame()
@@ -812,26 +813,35 @@ local function buildLoot()
   end
   f.resScroll, f.res = scroller(f, x, 68, room - 22, ANS - 68 - 40)
   f.rows = {}
-  f.winner = text(f, T.body, T.white, x, ANS - 36, room)
-  f.why = text(f, T.small, T.why, x, ANS - 18, room)
-  local rule = U.Line(f, T.rule)
-  rule:SetPoint("TOPLEFT", T.pad, -ANS - 2)
-  rule:SetPoint("TOPRIGHT", -T.pad, -ANS - 2)
-  f.yours = { text(f, T.body, T.label, T.pad, ANS + 8, 90), text(f, T.body, T.white, T.pad + 100, ANS + 8, content - 2 * T.pad - 100) }
+  local low = CreateFrame("Frame", nil, f)
+  low:SetSize(content, 100)
+  f.low = low
+  f.winner = text(low, T.body, T.white, x, -36, room)
+  f.why = text(low, T.small, T.why, x, -18, room)
+  local rule = U.Line(low, T.rule)
+  rule:SetPoint("TOPLEFT", T.pad, -2)
+  rule:SetPoint("TOPRIGHT", -T.pad, -2)
+  f.yours = { text(low, T.body, T.label, T.pad, 8, 90), text(low, T.body, T.white, T.pad + 100, 8, content - 2 * T.pad - 100) }
   f.yours[1]:SetText("Your loot")
-  f.collect = { text(f, T.body, T.label, T.pad, ANS + 28, 90), text(f, T.body, T.white, T.pad + 100, ANS + 28, content - 2 * T.pad - 100) }
+  f.collect = { text(low, T.body, T.label, T.pad, 28, 90), text(low, T.body, T.white, T.pad + 100, 28, content - 2 * T.pad - 100) }
   f.collect[1]:SetText("Tonight")
+  function f.stretch()
+    f.scroll:SetHeight(ANS - 8)
+    f.resScroll:SetHeight(ANS - 68 - 40)
+    low:SetPoint("TOPLEFT", 0, -ANS)
+  end
+  f.stretch()
   return f
 end
 
 local function officerRow(f)
   if f.acts then return end
-  f.count = text(f, T.body, T.why, T.pad, ANS + 59, 250)
+  f.count = text(f.low, T.body, T.why, T.pad, 59, 250)
   f.acts = {}
-  local x = content - T.pad
+  local x = needed - T.pad
   for i, b in ipairs({ { "Copy for the website", function() try(V, "Copy") end }, { "Open Loot", function() try(M, "Goto", "now") end } }) do
-    local button = U.Button(f, b[1], b[2])
-    button:SetPoint("TOPRIGHT", f, "TOPLEFT", x, -(ANS + 54))
+    local button = U.Button(f.low, b[1], b[2])
+    button:SetPoint("TOPRIGHT", f.low, "TOPLEFT", x, -54)
     x = x - button.need - T.gap
     f.acts[i] = button
   end
@@ -841,7 +851,7 @@ local function resultRow(f, i)
   if f.rows[i] then return f.rows[i] end
   local r = { back = U.Solid(f.res, T.current, "BACKGROUND"), cells = {} }
   r.back:SetPoint("TOPLEFT", 0, -(i - 1) * RES)
-  r.back:SetSize(content - T.pad * 2 - VOTES - 36, RES)
+  r.back:SetSize(needed - T.pad * 2 - VOTES - 36, RES)
   for k, col in ipairs(COLS) do r.cells[k] = text(f.res, T.body, T.white, col[2], (i - 1) * RES + 3, col[3]) end
   f.rows[i] = r
   return r
@@ -999,7 +1009,24 @@ local function buildOptions(list, heading)
   return f
 end
 
+-- Options, General: every window that can be made larger goes back
+local function firstSizes(f, y)
+  local name = text(f, T.body, T.label, T.pad, y + 5, 190)
+  name:SetText("Window sizes")
+  f.sizes = U.Button(f, "First sizes", function()
+    U.FirstSizes()
+    H.Paint()
+  end)
+  f.sizes:SetPoint("TOPLEFT", T.pad + U.OPTION_BUTTON, -y)
+  f.sizesLine = text(f, T.small, T.why, T.pad + U.OPTION, y + 2, content - 2 * T.pad - U.OPTION, true)
+end
+
 local function paintOptions(f)
+  if f.sizes then
+    local any = U.Sized()
+    U.Able(f.sizes, not any and "No window has another size" or nil)
+    f.sizesLine:SetText(any and "Every window back to its first size. Their places stay." or "No window has another size")
+  end
   for i, o in ipairs(f.list) do
     local value = o.value()
     f.rows[i]:Set(words(o.choices(), value) or tostring(value), o.line(value))
@@ -1051,7 +1078,9 @@ local function general()
     end, value = function() return try(Raid, "Height") end, set = function(v) try(Raid, "Height", v) end,
       line = function() return "Or drag the lower edge of the Boss bar. The notes scroll in what is left." end }
   end
-  return buildOptions(list, "General")
+  local f = buildOptions(list, "General")
+  firstSizes(f, 36 + 44 * #list)
+  return f
 end
 
 local function has(name) return type(_G[name]) == "function" end
@@ -1232,6 +1261,7 @@ local function buildAddon()
     H.Paint()
   end)
   f.ask:SetPoint("TOPRIGHT", -T.pad, -256)
+  function f.stretch() f.whoScroll:SetHeight(HIGH - 264) end
   return f
 end
 
@@ -1329,6 +1359,10 @@ function H.Paint()
   paintTitle()
   if not boxed then
     local f = frames[current]
+    if f then
+      f:SetSize(needed, HIGH)
+      if f.stretch then f.stretch() end
+    end
     if f and painters[current] then painters[current](f) end
     shell.combat()
   end
@@ -1345,14 +1379,36 @@ local function tick()
 end
 H.Tick = tick
 
-function H.Size(width)
-  local w = math.max(WIDE, LEFT + (width or 0), barNeed, LEFT + content)
-  content = w - LEFT
-  win:SetSize(w, TALL)
+-- the window at this size: where the pages are and how much room they have
+local function lay(wide, high)
+  content, HIGH = wide - LEFT, high - HEAD - NOTES
+  ANS = HIGH - 100
   shell.body:ClearAllPoints()
   shell.body:SetPoint("TOPLEFT", win, "TOPLEFT", LEFT, -HEAD)
   shell.body:SetSize(content, HIGH)
-  return content
+end
+
+-- width: what a page needs. Returns how wide the page is now, which the player may have made more, and what is needed
+function H.Size(width)
+  needed = math.max(needed, width or 0, barNeed - LEFT)
+  if win.sizing then return content, needed end  -- the mouse has it
+  local wide, high = LEFT + needed, TALL
+  if win.sizer then wide, high = U.SizeOf(win) end
+  win:SetSize(wide, high)
+  lay(wide, high)
+  return content, needed
+end
+
+local function redraw()
+  if not (win:IsShown() and current) then return end
+  H.Paint()
+  shell.redraw()
+end
+
+local function grip()
+  U.Grip(win, { first = { WIDE, TALL }, least = { WIDE, TALL }, need = function() return LEFT + math.max(needed, barNeed - LEFT) end,
+    apply = function() H.Size() redraw() end,
+    follow = function(wide, high) lay(wide, high) redraw() end })
 end
 
 local function hideAll()
@@ -1385,7 +1441,12 @@ function H.Go(key, force)
     shell.page(key)
   else
     shell.page(nil)
-    if not frames[key] then frames[key] = BUILD[key]() end
+    if not frames[key] then
+      local wide = content
+      content = needed
+      frames[key] = BUILD[key]()
+      content = wide
+    end
     frames[key]:Show()
   end
   H.Paint()
@@ -1474,6 +1535,7 @@ function H.Part(what)
   if what == "bar" then return shownOf(barButtons, H.Bar(role)) end
   if what == "pages" then return shownOf(nav, H.Pages(role)) end
   if what == "paste" then return { pasteButton }, win end
+  if what == "grip" then return { win.sizer }, win end
   local kind, key = what:match("^(%a+):(%a+)$")
   if kind == "bar" then return shownOf(barButtons, { { key = key } }) end
   if kind == "nav" then return shownOf(nav, { { key = key } }) end
@@ -1523,10 +1585,11 @@ function H.Build(window, parts)
   rule:SetPoint("BOTTOMRIGHT", win, "BOTTOMRIGHT", -T.pad, NOTES - 1)
   reason = U.Text(chrome, T.small, T.label, true)
   reason:SetPoint("TOPLEFT", win, "BOTTOMLEFT", LEFT + T.pad, NOTES - 6)
-  reason:SetPoint("BOTTOMRIGHT", win, "BOTTOMRIGHT", -T.pad, 4)
+  reason:SetPoint("BOTTOMRIGHT", win, "BOTTOMRIGHT", -30, 4)  -- the corner is the grip's
   if reason.SetMaxLines then reason:SetMaxLines(2) end
   if V then V.hub = H end
   chrome:Show()
+  grip()
   return true
 end
 

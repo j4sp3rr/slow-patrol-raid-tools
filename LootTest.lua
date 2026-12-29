@@ -323,7 +323,7 @@ end
 -- nothing that a button opens; point() what the ring marks; done() says you did what was asked; skip() does it for you; arrive() once you
 -- are there; near: the window the words are about; leave() clears up; lines() what guild chat would say
 local CHAPTERS = {
-  { key = "window", name = "The window", course = "basics", v = 2, steps = {
+  { key = "window", name = "The window", course = "basics", v = 9, steps = {
     { words = function()
         return turtle() and "This button opens Slow Patrol Raid Tools. Click it now, or type /sp."
           or "Slow Patrol's button is the turtle: on the minimap, or in your button bar if an addon collects them. Click it now, or type /sp."
@@ -337,6 +337,7 @@ local CHAPTERS = {
           .. (turtle() and " The minimap button can be dragged along the minimap." or "")
       end,
       at = "main", show = examples, point = hub("bar") },
+    { new = 9, words = "Drag the corner to make a window larger.", at = "main", point = hub("grip") },
     { words = "The pages. Tonight is the evening so far, Loot the votes and what you won, Options your settings. Click **Loot** now.",
       small = "The line at the bottom of a page says why a button is grey.", at = "main", point = hub("pages"),
       done = function() return U.Try(V.hub, "Page") == "loot" end, skip = on("loot") },

@@ -1060,7 +1060,7 @@ function U.Grip(w, o)
   local g = CreateFrame("Frame", nil, w)
   w.sizer, g.o = g, o
   grips[#grips + 1] = w
-  w.still = true  -- a resized window stays where it is and pushes no other
+  if o.tall then w.still = true end  -- it grows where it stands and pushes no other
   g:SetSize(GRIP, GRIP)
   g:SetPoint("BOTTOMRIGHT")
   if g.SetFrameLevel and w.GetFrameLevel then g:SetFrameLevel(w:GetFrameLevel() + 10) end
