@@ -235,7 +235,7 @@ end
 local function paint(b)
   local look = b.usable and (b.pressed and "pressed" or b.lit and "on" or b.over and "hover" or "normal") or "off"
   look = b.looks[look] or b.looks.normal
-  b.paint(look[1], look[2], b.open and T.accent or look[3])
+  b.paint(look[1], look[2], b.arrow and b.usable and (b.over or b.open) and T.accent or look[3])
   U.Ink(b.label, look[4])
   if b.arrow then  -- a list: the arrow turns while it is open
     local hex = not b.usable and T.grey or b.open and T.accent or T.text

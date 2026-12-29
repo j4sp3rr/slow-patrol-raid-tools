@@ -2741,8 +2741,14 @@ local function buildBar()
     bar.row[line] = bar.row[line] or {}
     table.insert(bar.row[line], bar[b[1]])
   end
+  for key, longest in pairs({ groups = "Set up groups" .. DOT .. "88", invite = "Invite missing" .. DOT .. "88" }) do
+    local b, words = bar[key], bar[key]:GetText()
+    b.first = nil  -- as wide as it ever gets: no column moves when a number comes
+    b:SetText(longest)
+    b:SetText(words)
+  end
   bar.line = U.Text(bar, T.small, T.text, true)
-  bar.line:SetPoint("TOPLEFT", 10, -BAR.LINE - 2)
+  bar.line:SetPoint("LEFT", bar, "TOPLEFT", 10, -BAR.LINE - 2 - T.high / 2)
   if bar.line.SetMaxLines then bar.line:SetMaxLines(2) end
   bar.windows = U.Drop(button(bar, "Windows", function(self) U.Try(ns.Hub, "Windows", self) end))
   bar.windows:SetPoint("TOPRIGHT", -10, -BAR.LINE - 2)
@@ -2757,9 +2763,9 @@ local function buildBar()
   bar.places = {}
   bar.all = button(bar, "Review" .. DOT .. "99", told(function() R.OpenOrder() end))  -- as wide as it ever gets
   bar.all:SetText("All")
-  bar.all:SetPoint("TOPRIGHT", -10, -BAR.TANKS - 32)
+  bar.all:SetPoint("TOPRIGHT", -10, -BAR.TANKS - 31.5)  -- between the tanks and the rule, two lines of text beside it
   bar.state = U.Text(bar, T.small, T.why, true)
-  bar.state:SetPoint("TOPLEFT", 10, -BAR.TANKS - 32)
+  bar.state:SetPoint("LEFT", bar, "TOPLEFT", 10, -BAR.TANKS - 31.5 - T.high / 2)
   if bar.state.SetMaxLines then bar.state:SetMaxLines(2) end
   bar.mine = {}
   for i = 1, 4 do
@@ -2945,17 +2951,19 @@ function Ord.barTanks(s, boss)
     words, open_ = Ord.barState(s, boss, places)
     local left = 10 + U.Width("Tanks", T.body) + 8
     Ord.places(bar.places, bar, { who = Ord.who(places, Ord.tanks(s), class), on = boss.name, x = left, y = -BAR.TANKS - 4,
-      width = math.min(96, math.floor((bar.wide - left - 10) / math.max(#places, 2)) - 4),
+      width = (bar.wide - left - 10 - 4 * (math.max(#places, 2) - 1)) / math.max(#places, 2),
       why = #boss.variants < 2 and "This boss has one tank" or nil,
       swap = told(function(i, j) Ord.setPlaces(s, boss, Ord.swapped(places, i, j)) end) })
   else
     for _, b in ipairs(bar.places) do b:Hide() end
   end
-  bar.state:SetWidth(bar.wide - 26 - bar.all.need)
+  local side = math.max(bar.windows.need, bar.all.need)  -- Windows and All: one width, one right edge
+  bar.state:SetWidth(bar.wide - 26 - side)
   bar.state:SetText(words)
   bar.all.looks = open_ > 0 and T.alarm or T.button
   bar.all:SetText(open_ > 0 and "Review" .. DOT .. open_ or "All")
-  bar.all:SetWidth(bar.all.need)
+  bar.all:SetWidth(side)
+  bar.windows:SetWidth(side)
   able(bar.all, Ord.busy() and (open_ > 0 and "In a fight: review after it" or "In a fight") or not s and "Paste the website's groups first" or nil, open_ > 0)
 end
 
@@ -2983,6 +2991,25 @@ end
 function R.ReadyState(finished)
   if finished then Ord.check = nil end
   R.Paint()
+end
+
+-- the two lines of buttons share three columns, each as wide as its wider button needs; what is left is shared
+function Ord.columns()
+  local wides, all = {}, 2 * T.gap
+  for k, b in ipairs(bar.row[1]) do
+    wides[k] = math.max(b.need, bar.row[2][k].need)
+    all = all + wides[k]
+  end
+  bar.wide = math.max(bar.wide, all + 20)
+  local more, x = (bar.wide - 20 - all) / #wides, 10
+  for k, wide in ipairs(wides) do
+    for line, r in ipairs(bar.row) do
+      r[k]:SetPoint("TOPLEFT", x, -40 - (line - 1) * (T.high + 4))
+      r[k].given = wide + more
+      r[k]:SetWidth(r[k].given)
+    end
+    x = x + wide + more + T.gap
+  end
 end
 
 local function paintBar()
@@ -3014,9 +3041,8 @@ local function paintBar()
   -- 380 wide; wider only when its words need it, and then it stays that wide, so that no button moves away under the mouse
   local ends = bar.prev.need + bar.next.need + T.low + 40
   bar.wide = math.max(bar.wide, U.Width(bar.title:GetText(), T.title, true) + ends)
-  for k, r in ipairs(bar.row) do bar.wide = math.max(bar.wide, U.Row(r, "TOPLEFT", 10, -40 - (k - 1) * (T.high + 4)) + 20) end
-  for k, r in ipairs(bar.row) do U.Row(r, "TOPLEFT", 10, -40 - (k - 1) * (T.high + 4), bar.wide - 20) end
-  local room = bar.wide - 20 - bar.windows.need - 6
+  Ord.columns()
+  local room = bar.wide - 26 - math.max(bar.windows.need, bar.all.need)
   bar.line:SetWidth(room)
   bar.line:SetText(Ord.barLine(s))
   if (bar.line:GetStringHeight() or 0) > 30 then bar.line:SetText(Ord.barLine(s, true)) end
