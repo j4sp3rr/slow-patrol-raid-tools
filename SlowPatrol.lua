@@ -1428,6 +1428,12 @@ local function build()
     end
   end)
   boxScroll:SetScrollChild(box)
+  -- the box is only as high as its lines: a click anywhere in its area puts the cursor back, on a copy text with it selected
+  boxScroll:EnableMouse(true)
+  U.On(boxScroll, "OnMouseDown", function()
+    box:SetFocus()
+    if boxText then box:HighlightText() end
+  end)
 
   info = U.Text(body, T.body, T.white, true)
   status2 = U.Text(body, T.small, T.grey, true)
