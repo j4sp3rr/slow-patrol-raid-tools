@@ -6,6 +6,7 @@
 - Recruit: the zone and the raid are two lists at the right. Every zone keeps its pasted text, and with two raids you pick Raid 1 or Raid 2. All raids is gone
 - Recruit: the players a search found stay with their zone. Picking another zone shows that zone's own last search
 - The paste and copy box takes the cursor back from a click anywhere in it
+- The paste and copy box has a frame that shows whether it has the cursor, and an empty one says what to press
 
 **Loot masters**
 - Closed votes of the evening stay on the Loot page after a /reload

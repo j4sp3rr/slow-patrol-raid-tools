@@ -32,6 +32,7 @@ local T = {
   high = 26, low = 20,        -- a button, a small button
   room = 10, tight = 7,       -- left and right of the words of a button, of a small button
   fieldEdge = "6b717c",       -- a line to type in, a list
+  picked = "10201c",          -- the ground of the big box that has the cursor
   gap = 6, pad = 12, icon = 14,
   row = 24,                   -- a player, a boss
   wide = 970, tall = 500,     -- the main window; it gets wider when its words need it
@@ -372,6 +373,29 @@ function U.Field(parent)
   e:SetTextColor(rgb(T.white))
   e:SetAutoFocus(false)
   return e
+end
+
+-- the frame round the big paste and copy box. With the cursor: another ground and the accent, twice as wide
+function U.BoxFrame(parent)
+  local f = CreateFrame("Frame", nil, parent)
+  local ground, lines = U.Solid(f, T.field, "BACKGROUND"), {}
+  ground:SetAllPoints()
+  for i, ends in ipairs({ { "TOPLEFT", "TOPRIGHT" }, { "BOTTOMLEFT", "BOTTOMRIGHT" }, { "TOPLEFT", "BOTTOMLEFT" }, { "TOPRIGHT", "BOTTOMRIGHT" } }) do
+    lines[i] = U.Solid(f, T.fieldEdge, "BORDER")
+    lines[i]:SetPoint(ends[1])
+    lines[i]:SetPoint(ends[2])
+  end
+  function f:Picked(on)
+    ground:SetColorTexture(rgb(on and T.picked or T.field))
+    for i, line in ipairs(lines) do
+      local set, wide = i > 2 and "SetWidth" or "SetHeight", on and 2 or 1
+      line:SetColorTexture(rgb(on and T.accent or T.fieldEdge))
+      line[set](line, wide)
+      if PixelUtil and PixelUtil[set] then PixelUtil[set](line, wide, wide) end  -- never under its pixels on a small scale
+    end
+  end
+  f:Picked(false)
+  return f
 end
 
 -- ---------------------------------------------------------------- windows

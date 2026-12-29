@@ -756,9 +756,12 @@ local function settle()
     status2:SetWidth(wide - 2 * T.pad)
     local under = z + T.high + 8 + (hubbed and 0 or 22)
     note:SetPoint("BOTTOMLEFT", T.pad, z + T.high + 6)
-    boxScroll:SetPoint("TOPLEFT", T.pad, -top - 20)
-    boxScroll:SetPoint("BOTTOMRIGHT", T.pad - EDGE, under)
-    box:SetWidth(wide - EDGE)
+    -- the frame, and 8 inside it the text; the scroll bar is inside too. Above the buttons room for the line a Read may say
+    boxScroll.frame:SetPoint("TOPLEFT", T.pad, -top - 20)
+    boxScroll.frame:SetPoint("BOTTOMRIGHT", -T.pad, under + (hubbed and 18 or 0))
+    boxScroll:SetPoint("TOPLEFT", boxScroll.frame, "TOPLEFT", 8, -8)
+    boxScroll:SetPoint("BOTTOMRIGHT", boxScroll.frame, "BOTTOMRIGHT", -26, 8)
+    box:SetWidth(wide - 2 * T.pad - 34)
     bottomRight(backButton, T.pad, z)
     local x = T.pad + backButton.need + T.gap
     if readButton:IsShown() then bottomRight(readButton, x, z) end
@@ -1063,6 +1066,7 @@ local function show(what)
   set(status2, what == "box" or mine and what == "list")
   set(backButton, what == "box")
   set(boxScroll, what == "box")
+  set(boxScroll.frame, what == "box")
   for name, b in pairs(views) do U.Able(b, nil, name == view) end
   if Raid and bosses then Raid.ShowPane(what == "raid") end
   if what == "raid" and not hubbed then  -- grey in the raid night, as in the approved drawing
@@ -1114,6 +1118,7 @@ function showBox(text, help, more, names)
   box:SetText(text or "")
   box:SetFocus()
   box:HighlightText()
+  boxScroll.frame.paint()
   if hubbed then settle() end
   say("")
 end
@@ -1414,14 +1419,26 @@ local function build()
   body = CreateFrame("Frame", nil, win)
   body:SetAllPoints()
 
-  boxScroll = scroller()
+  local frame = U.BoxFrame(body)
+  boxScroll = U.Scroll(frame)  -- inside the frame, so drawn over its ground
+  boxScroll.frame = frame
   box = CreateFrame("EditBox", nil, boxScroll)
   box:SetMultiLine(true)
   box:SetAutoFocus(false)
   U.Font(box, T.body)
   U.Ink(box, T.white)
   U.On(box, "OnEscapePressed", function(self) self:ClearFocus() back() end)  -- the next one closes the window
+  local hint = U.Text(box, T.body, T.label)  -- where the cursor will stand
+  hint:SetPoint("TOPLEFT")
+  hint:SetText("Click here, then press Ctrl+V")
+  function frame.paint()
+    frame:Picked(box.typing)
+    if box.typing or boxText or (box:GetText() or "") ~= "" then hint:Hide() else hint:Show() end
+  end
+  U.On(box, "OnEditFocusGained", function(self) self.typing = true frame.paint() end)
+  U.On(box, "OnEditFocusLost", function(self) self.typing = false frame.paint() end)
   U.On(box, "OnTextChanged", function(self)  -- typing cannot spoil the copy text
+    frame.paint()
     if boxText and self:GetText() ~= boxText then
       self:SetText(boxText)
       self:HighlightText()
@@ -1429,11 +1446,14 @@ local function build()
   end)
   boxScroll:SetScrollChild(box)
   -- the box is only as high as its lines: a click anywhere in its area puts the cursor back, on a copy text with it selected
-  boxScroll:EnableMouse(true)
-  U.On(boxScroll, "OnMouseDown", function()
+  local function pick()
     box:SetFocus()
     if boxText then box:HighlightText() end
-  end)
+  end
+  for _, area in ipairs({ boxScroll, frame }) do  -- the frame's own 8 round the text too
+    area:EnableMouse(true)
+    U.On(area, "OnMouseDown", pick)
+  end
 
   info = U.Text(body, T.body, T.white, true)
   status2 = U.Text(body, T.small, T.grey, true)
