@@ -235,8 +235,18 @@ end
 local function paint(b)
   local look = b.usable and (b.pressed and "pressed" or b.lit and "on" or b.over and "hover" or "normal") or "off"
   look = b.looks[look] or b.looks.normal
-  b.paint(look[1], look[2], look[3])
+  b.paint(look[1], look[2], b.open and T.accent or look[3])
   U.Ink(b.label, look[4])
+  if b.arrow then  -- a list: the arrow turns while it is open
+    local hex = not b.usable and T.grey or b.open and T.accent or T.text
+    if ns.textures then
+      b.arrow:SetTexture(DIR .. (b.open and "up" or "down") .. ".tga")
+      b.arrow:SetVertexColor(rgb(hex))
+    else
+      b.arrow:SetText(b.open and "^" or "v")
+      U.Ink(b.arrow, hex)
+    end
+  end
   if b.picture then b.picture:SetVertexColor(rgb(look[4])) end
 end
 
@@ -300,6 +310,34 @@ function U.Able(b, why, lit)
   if why then b.pressed = false end
   b:SetEnabled(not why)
   paint(b)
+end
+
+-- A button that opens a list to choose from: its words at the left, cut before a thin line, the arrow in a part of its own.
+local ARROW = 24
+function U.Drop(b)
+  b.divider = U.Line(b, T.button.normal[3], true, "ARTWORK")
+  b.divider:SetPoint("TOPLEFT", b, "TOPRIGHT", -ARROW, -1)
+  b.divider:SetPoint("BOTTOMLEFT", b, "BOTTOMRIGHT", -ARROW, 1)
+  b.arrow = ns.textures and b:CreateTexture(nil, "ARTWORK") or U.Text(b, T.small, T.text)
+  if ns.textures then b.arrow:SetSize(10, 10) end
+  b.arrow:SetPoint("CENTER", b, "RIGHT", -ARROW / 2, 0)
+  b.label:ClearAllPoints()
+  b.label:SetPoint("LEFT", T.tight, 0)
+  b.label:SetPoint("RIGHT", -ARROW - 4, 0)
+  b.label:SetHeight(T.body + 3)
+  b.label:SetJustifyH("LEFT")
+  local write = b.SetText  -- room for the words and the arrow's part; never narrower than before
+  function b:SetText(text)
+    write(self, text)
+    local width = U.Width(text, T.body) + T.tight + 4 + ARROW
+    self.need = math.max(width, self.wide or 0)
+    self.wide = self.need
+    self:SetSize(self.need, self.tall)
+  end
+  b:SetText(b:GetText())
+  U.On(CreateFrame("Frame", nil, b), "OnHide", function() U.Unchoose(b) end)  -- its list goes with its window
+  paint(b)
+  return b
 end
 
 function U.Close(parent, onClick)
@@ -773,7 +811,15 @@ function U.Fit(words, wide, height)
   return words
 end
 
-function U.Unchoose() if chooser then chooser:Hide() end end
+-- anchor: only the list of that button
+function U.Unchoose(anchor) if chooser and (not anchor or chooser.anchor == anchor) then chooser:Hide() end end
+
+local function opened(anchor, on)
+  if anchor and anchor.arrow then
+    anchor.open = on
+    paint(anchor)
+  end
+end
 
 -- the room over and under a button on the screen; nil: the game does not say where it is
 local function around(anchor)
@@ -806,11 +852,13 @@ function U.Choose(anchor, options, onPick, current, heading)
     U.Escape(chooser, true)
     chooser.over = true
     chooser.buttons = {}
+    U.On(CreateFrame("Frame", nil, chooser), "OnHide", function() opened(chooser.anchor, false) end)
     U.On(chooser, "OnEvent", function(self)
       if self:IsShown() and not self:IsMouseOver() and not self.anchor:IsMouseOver() then self:Hide() end
     end)
     pcall(chooser.RegisterEvent, chooser, "GLOBAL_MOUSE_DOWN")
   end
+  opened(chooser.anchor, false)
   chooser.anchor = anchor
   local wide, n = 120, #options
   if heading then wide = math.max(wide, U.Width(heading, T.small)) end
@@ -853,6 +901,7 @@ function U.Choose(anchor, options, onPick, current, heading)
   chooser:SetSize(w, h)
   beside(anchor, w, h)
   chooser:Show()
+  opened(anchor, true)
 end
 
 local PAGE = 29  -- choices in one list; a longer one goes on behind "More..."
@@ -882,14 +931,8 @@ function U.Option(parent, name, x, y, room, choices, pick)
     for i, c in ipairs(choices()) do out[i] = { c[1], c[2] } end
     paged(self, out, pick, 1)
   end)
-  o.button.label:ClearAllPoints()
-  o.button.label:SetPoint("LEFT", 8, 0)
-  o.button.label:SetSize(LIST - 30, T.body + 2)
-  o.button.label:SetJustifyH("LEFT")
+  U.Drop(o.button)
   o.button:SetPoint("TOPLEFT", x + NAME + 12, -y)
-  local arrow = U.Text(o.button, T.small, T.why)
-  arrow:SetPoint("RIGHT", -8, 0)
-  arrow:SetText("v")
   o.line = U.Text(parent, T.small, T.why, true)
   o.line:SetPoint("TOPLEFT", x + U.OPTION, -y - 2)
   o.line:SetWidth(room)

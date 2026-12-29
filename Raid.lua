@@ -2744,7 +2744,7 @@ local function buildBar()
   bar.line = U.Text(bar, T.small, T.text, true)
   bar.line:SetPoint("TOPLEFT", 10, -BAR.LINE - 2)
   if bar.line.SetMaxLines then bar.line:SetMaxLines(2) end
-  bar.windows = button(bar, "Windows v", function(self) U.Try(ns.Hub, "Windows", self) end)
+  bar.windows = U.Drop(button(bar, "Windows", function(self) U.Try(ns.Hub, "Windows", self) end))
   bar.windows:SetPoint("TOPRIGHT", -10, -BAR.LINE - 2)
   for _, y in ipairs({ BAR.TANKS - 2, BAR.OWN - 3, BAR.NOTES - 4 }) do
     local rule = U.Line(bar, T.rule)

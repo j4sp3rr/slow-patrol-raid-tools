@@ -1,5 +1,8 @@
 # 1.1.1
 
+**Everyone**
+- A button that opens a list has its arrow in a part of its own, turned over while the list is open
+
 **Raid leaders**
 - When the website's text names its raid leaders, Bosses, Recruit and the Boss bar are for them only, alts included. Raid assist or officer rank alone no longer opens them, and the option "Raid lead pages" is gone. Tanks still get the tank question, everybody their assignments
 - Without such names in the text, nothing changes

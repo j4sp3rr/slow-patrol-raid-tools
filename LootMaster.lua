@@ -2143,10 +2143,7 @@ local function build()
     local label = text(now, T.small, T.label, x, y + 6, w)
     label:SetText(words)
     local b = U.Button(now, "-", onClick)
-    b.label:ClearAllPoints()
-    b.label:SetPoint("LEFT", 8, 0)
-    b.label:SetSize(wide - 24, T.body + 3)
-    b.label:SetJustifyH("LEFT")
+    U.Drop(b)
     b:SetPoint("TOPLEFT", x + w + 2, -y)
     b:SetSize(wide, T.high)
     local write = b.SetText  -- one width, whatever name is chosen
@@ -2154,9 +2151,6 @@ local function build()
       write(self, t)
       self:SetSize(wide, T.high)
     end
-    local arrow = U.Text(b, T.small, T.why)
-    arrow:SetPoint("RIGHT", -6, 0)
-    arrow:SetText("v")
     x = x + w + 2 + wide + 6
     return b, label
   end

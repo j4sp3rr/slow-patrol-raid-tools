@@ -686,7 +686,7 @@ end
 local function listWide()
   local most = U.Width("One raid", T.body)
   for _, name in ipairs(zones()) do most = math.max(most, U.Width(name, T.body)) end
-  return 2 * T.room + math.ceil(most) + 16  -- and the "v" of a list
+  return math.ceil(most) + T.tight + 4 + 24  -- and the arrow's part of a list
 end
 local function topRow()
   local labels = { "LFG search", "Whispers", "Raid", "1 Search", "2 Copy names", "3 Paste answer" }
@@ -1375,10 +1375,7 @@ local function buildRecruit()
   tabLine = U.Solid(body, T.accent, "OVERLAY")
   local function list_(words, pick)
     local b = button(words, pick)
-    local arrow = U.Text(b, T.small, T.why)
-    arrow:SetPoint("RIGHT", -8, 0)
-    arrow:SetText("v")
-    return b
+    return U.Drop(b)
   end
   raidButton = list_(Text.ZONES[1], pickZone)
   scoresButton = list_("One raid", pickScores)
