@@ -1075,6 +1075,7 @@ local users = {}        -- who answered that they have the addon
 local tale, inside      -- the tour's invented raid (R.Pretend); true while the page or the bar works on it
 local toldNoSend = false
 local own, ownFrame     -- your own assignment (R.Mine) and its frame
+local Ord = { W = 740, H = 580, LEAST = 650, ROW = 30, CLOSE_AFTER = 600 }  -- the tank order's parts and helpers (Lua allows 200 locals a file). A question closes after CLOSE_AFTER s or at the first boss pull
 
 local function has(t, key) return type(t) == "table" and type(t[key]) == "function" end
 local function color(hex, s) return "|cff" .. hex .. s .. "|r" end
@@ -1177,8 +1178,38 @@ local function rosterOf(here)
   return out
 end
 
+-- the website marks who leads raids, and this player is not one of them: no raid-lead part shows. No list: false, as before
+function Ord.notLead()
+  local V = ns.LootVote
+  if not (V and V.Lead) then return false end
+  local ok, yes = pcall(V.Lead, main.unitName("player"))
+  return ok and yes == false
+end
+
+-- there is a list of raid leaders, and whether it names this player
+function Ord.listed()
+  local V = ns.LootVote
+  if not (V and V.Lead) then return false end
+  local ok, yes = pcall(V.Lead, main.unitName("player"))
+  return ok and yes ~= nil
+end
+
+function Ord.lists(name)
+  local ok, yes = pcall(ns.LootVote.Lead, name)
+  return ok and yes == true
+end
+
+-- the pasted groups count for a raid leader only; who is no lead now keeps them saved, unused. A change shows at the next look
+function Ord.relead()
+  local out = Ord.notLead()
+  if tale or inside or out == Ord.out then return end
+  Ord.out, look, setup, moving = out, nil, nil, false
+  data = not out and type(db.text) == "string" and R.Parse(db.text) or nil
+end
+
 -- for Pug.lua: the pasted groups, the real group and my rank in it (2 = I lead)
 function R.Group()
+  if db then Ord.relead() end
   if not data then return end
   local members, _, rank = read()
   return data, members, rank
@@ -1680,7 +1711,6 @@ end
 
 -- ---------------------------------------------------------------- the tank order in the game
 
-local Ord = { W = 740, H = 580, LEAST = 650, ROW = 30, CLOSE_AFTER = 600 }  -- the tank order's parts and helpers (Lua allows 200 locals a file). A question closes after CLOSE_AFTER s or at the first boss pull
 
 local function now() return type(GetServerTime) == "function" and GetServerTime() or time() end
 
@@ -1764,7 +1794,7 @@ function Ord.busy() return inFight() or type(IsEncounterInProgress) == "function
 -- a tank's new request: the bar lights up once and chat names who
 function Ord.signal()
   local ask = tk.ask
-  if not ask or not data or ask.type ~= data.type or trial or inside or Ord.busy() or myRank() == 0 then return end
+  if not ask or not data or ask.type ~= data.type or trial or inside or Ord.busy() or myRank() == 0 or Ord.notLead() then return end
   local new = {}
   for i, r in ipairs(R.Settle(ask).bosses) do
     for _, a in ipairs(r.asks) do
@@ -1884,21 +1914,29 @@ local function askTanks(one)
   local no = reason("ask", s, one)
   if no then return tell(no) end
   if tour("Ask tanks would ask the tanks for the order") then return end
-  local there, others = {}, false
+  local listed = Ord.listed()
+  local there, others, leads = {}, false, {}
   for _, m in ipairs((read())) do
     there[m.name] = true
-    if (m.rank or 0) > 0 and m.name ~= me() then others = true end
+    if listed then
+      if m.name ~= me() and m.online and Ord.lists(m.name) then leads[#leads + 1], others = m.name, true end
+    elseif (m.rank or 0) > 0 and m.name ~= me() then others = true end
   end
   if not others then return Ord.sendAsk(one) end
   tk.asking = true
   tell("Asking the tanks")
-  enqueue("tp", R.Chunks(R.Orders(db.tanks[data.type] or {}, data.type, there, "Q"), session, nil, "tp"), function(why)
+  local texts = R.Chunks(R.Orders(db.tanks[data.type] or {}, data.type, there, "Q"), session, nil, "tp")
+  local function sent(why)
     C_Timer.After(why and 0 or ORDERS_WAIT, function()
       if not tk.asking then return end
       tk.asking = nil
       Ord.sendAsk(one)
     end)
-  end)
+  end
+  if not listed then return enqueue("tp", texts, sent) end
+  for i, lead in ipairs(leads) do  -- the saved orders are the raid leaders' own: whispers, nothing on the raid channel
+    enqueue("tp" .. lead, texts, i == #leads and sent or function() end, lead)
+  end
 end
 
 R.AskAll = told(function() askTanks() end)
@@ -2277,7 +2315,8 @@ end
 
 -- "All" on the bar, "Tank order" on the page and in the list of windows
 function R.OpenOrder()
-  if tk.ask and tk.me and not tk.ask.mine and myRank() == 0 then return Ord.openOrder("tank") end
+  Ord.relead()
+  if tk.ask and tk.me and not tk.ask.mine and (myRank() == 0 or Ord.notLead()) then return Ord.openOrder("tank") end
   if mine() then return Ord.openOrder("lead") end
   if tk.ask and tk.me then return Ord.openOrder("tank") end
   print("SlowPatrol: paste the website's groups first")
@@ -2543,7 +2582,7 @@ function R.PaintOrder()
   end
   local view
   if tk.open then
-    if tk.mode == "tank" then view = Ord.tank() else view = Ord.lead() end
+    if tk.mode == "tank" then view = Ord.tank() elseif not Ord.notLead() then view = Ord.lead() end
   end
   if not view then
     if orderWin then orderWin:Hide() end
@@ -3016,6 +3055,7 @@ end
 paintBar = told(paintBar)
 
 function R.ToggleBar()
+  if not (bar and bar:IsShown()) and Ord.notLead() then return print("SlowPatrol: the Boss bar is for raid leaders") end
   if not bar then
     buildBar()
     bar:Hide()
@@ -3195,6 +3235,7 @@ end
 -- what the main window shows of the raid night: your raid and its boss, your own job, and which of the windows are open
 function R.Facts()
   if not db then return nil end
+  Ord.relead()
   local members, hidden, rank = read()
   local out = { inRaid = (inside or IsInRaid()) and true or false, rank = rank, count = #members + hidden, data = data ~= nil, own = own,
     notes = db.notesOff and "off" or db.notesOut and "in a window of their own" or "on the bar",
@@ -3544,6 +3585,8 @@ end
 R.PaintPane = told(R.PaintPane)
 
 function R.Paint()
+  if db then Ord.relead() end
+  if bar and bar:IsShown() and Ord.notLead() then bar:Hide() end
   paintBar()
   if Ord.alert and not inside then Ord.paintAlert() end
   if main.view() == "raid" then main.paint() end
@@ -3557,24 +3600,29 @@ end
 local ANNOUNCE, FIRST, LOST, COMP_PARTS = 300, 10, 60, 400  -- seconds: say it again, after joining, a text whose next part stays away; parts
 local want, compNr, inRaid_ = nil, 0, false  -- want: {made, pasted, at} of the text that is on its way
 
-local function officer(name)
+-- who the groups text goes between: raid leaders by the website's list, without one the officers
+local function mayShare(name)
   local V = ns.LootVote
   if not (V and V.Officer and name) or V.fake or V.testing then return false end
-  local ok, yes = pcall(V.Officer, name)  -- the loot part may be broken: then no sync, and the groups go on
+  local ok, yes = pcall(function()  -- the loot part may be broken: then no sync, and the groups go on
+    local lead = V.Lead(name)
+    if lead == nil then return V.Officer(name) end
+    return lead
+  end)
   return ok and yes or false
 end
 
 local function stamp() return db.stamp or { made = data and data.made or 0, pasted = 0 } end
 
 local function announce(to)
-  if inside or not IsInRaid() or not has(C_ChatInfo, "SendAddonMessage") or not officer(me()) then return end
+  if inside or not IsInRaid() or not has(C_ChatInfo, "SendAddonMessage") or not mayShare(me()) then return end
   local s = db.text and stamp() or { made = 0, pasted = 0 }  -- cleared: nothing to give
   enqueue("cv" .. (to or ""), { VERSION .. ";cv;" .. s.made .. ";" .. s.pasted }, function() end, to)
 end
 
 -- a text that came in; not in the middle of a fight or of moving people
 local function take(text, theirs, from)
-  if not R.Newer(theirs, stamp()) then return end
+  if not R.Newer(theirs, stamp()) or not mayShare(me()) then return end
   if inside or moving or posting or setup or inFight() then return C_Timer.After(5, function() take(text, theirs, from) end) end
   if R.Read(text, theirs) then
     R.Paint()
@@ -3584,7 +3632,8 @@ local function take(text, theirs, from)
 end
 
 local function compMessage(kind, text, from, sender, channel)
-  if not officer(me()) or not officer(from.name) then return end
+  Ord.relead()
+  if not mayShare(me()) or not mayShare(from.name) then return end
   if kind == "cd" then
     if channel ~= "WHISPER" or not want then return end
     want.at = GetTime()
@@ -3627,7 +3676,7 @@ function R.Read(text, from)
   return n .. " players read" .. (skipped > 0 and ", " .. skipped .. " lines not read" or "")
 end
 
-R.Title = told(function() return data and data.title end)
+R.Title = told(function() Ord.relead() return data and data.title end)
 
 -- for the tour (LootTest.lua): "bar" the Boss bar while it shows, "own" true while your own job's window shows
 -- ---- the tour's tank steps, on the invented raid
@@ -3703,6 +3752,8 @@ function R.Swap(other)
   R.posted, R.due = (R.posted or 0) + 1, nil
   if type(db.mine) == "table" and type(db.mine.own) == "table" then own = db.mine.own end
   tk = { nr = tk.nr, pending = {} }
+  Ord.out = nil
+  Ord.relead()
   Ord.alert, Ord.pullEnds, Ord.unheard = nil, nil, nil
   Ord.paintAlert()
   R.Paint()
@@ -3714,6 +3765,8 @@ function R.Loaded(shared)
   db = SlowPatrolDB.raid
   for _, k in ipairs({ "order", "at", "tanks", "all" }) do db[k] = type(db[k]) == "table" and db[k] or {} end
   data = type(db.text) == "string" and R.Parse(db.text) or nil
+  Ord.out = false
+  Ord.relead()
   session = time() % 1000000
   local kept = db.mine
   if type(kept) == "table" and type(kept.own) == "table" and type(kept.at) == "number" and now() - kept.at < 3 * 3600 then own = kept.own else db.mine = nil end
@@ -3725,12 +3778,13 @@ function R.Loaded(shared)
   C_Timer.After(FIRST, again)
   if db.shown then
     db.shown = nil
-    R.ToggleBar()
+    if not Ord.notLead() then R.ToggleBar() end  -- left open by who is no lead now: it does not come back, and says nothing
   end
 end
 
 function R.Event(event)
   if not db then return end
+  Ord.relead()
   if event == "PLAYER_REGEN_DISABLED" then
     fighting = true
   elseif event == "ENCOUNTER_START" then
@@ -3783,7 +3837,7 @@ end
 
 -- the messages about the tank order: t = the question, ta = an answer, to = where it stands, tp = saved orders; tf = an answer's whole order and
 -- tg = the orders now, which an addon up to 1.0.5 drops
-local function tankMessage(kind, text, from, name)
+local function tankMessage(kind, text, from, name, channel, sender)
   if kind == "ta" or kind == "tf" then
     local theirs, nr, words = text:match("^(%d+);(%d+);(.+)$")
     local ask = tk.ask
@@ -3806,7 +3860,10 @@ local function tankMessage(kind, text, from, name)
     end
     return
   end
-  if (from.rank or 0) == 0 then return end
+  local listed = kind == "tp" and Ord.listed()
+  if listed then  -- with the website's list: by whisper, between raid leaders, whatever their rank in the group
+    if channel ~= "WHISPER" or not (Ord.lists(from.name) and Ord.lists(name)) then return end
+  elseif channel ~= "RAID" or (from.rank or 0) == 0 then return end
   local id = from.name .. ";" .. kind
   if kind == "tp" then text = text:gsub("^(%d+);", "%1;0;") end  -- it has no number
   if text:match("^%d+;%d+;1;") then boxes[id] = nil end  -- they come in order: a first part starts anew
@@ -3832,7 +3889,7 @@ local function tankMessage(kind, text, from, name)
     tk.placed = nil
     if placed then ask.places, ask.kept, ask.closed, ask.applied = placed.places, placed.kept, placed.closed, {} end
     if R.TakeState(ask, whole) then changed(false) end
-  elseif myRank() > 0 then
+  elseif listed or myRank() > 0 then
     local asks, raidType, list = R.ReadOrders(whole, now() + 86400)
     if not asks then return end
     local all, than, there = db.tanks[raidType] or {}, {}, {}
@@ -3845,7 +3902,9 @@ local function tankMessage(kind, text, from, name)
     end
     for _, m in ipairs((read())) do there[m.name] = true end
     local back_ = asks == "Q" and R.Orders(all, raidType, there, "A", than)
-    if back_ then enqueue("tp back", R.Chunks(back_, session, nil, "tp"), function() end) end
+    if back_ then
+      enqueue("tp back" .. (listed and sender or ""), R.Chunks(back_, session, nil, "tp"), function() end, listed and sender or nil)
+    end
     R.Paint()
   end
 end
@@ -3912,7 +3971,8 @@ function R.Message(prefix, text, channel, sender)
     if from.name ~= name then compMessage(comp, words, from, sender, channel) end
     return
   end
-  if channel ~= "RAID" then return end
+  local kind, rest = text:match("^" .. VERSION .. ";(t[aopfg]?);(.+)$")
+  if channel ~= "RAID" and kind ~= "tp" then return end
   local hi = text:match("^" .. VERSION .. ";hi;(%d+)$")
   if hi then
     if tonumber(hi) ~= session or from.name == name then return end
@@ -3925,9 +3985,8 @@ function R.Message(prefix, text, channel, sender)
     end
     return
   end
-  local kind, rest = text:match("^" .. VERSION .. ";(t[aopfg]?);(.+)$")
   if kind then
-    if from.name ~= name then tankMessage(kind, rest, from, name) end  -- not your own words back
+    if from.name ~= name then tankMessage(kind, rest, from, name, channel, sender) end  -- not your own words back
     return
   end
   if (from.rank or 0) == 0 then return end

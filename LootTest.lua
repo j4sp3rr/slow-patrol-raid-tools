@@ -395,6 +395,7 @@ local CHAPTERS = {
   } },
   { key = "lead", name = "Leading a raid", course = "lead", v = 8, steps = {
     { words = "Before the raid: on the website open Groups and press Copy for the addon. Paste it here: that fills Bosses with tonight's groups and assignments.",
+      small = "When the website marks raid leaders, only they have Bosses, Recruit and the Boss bar. An alt counts when the website knows it.",
       at = "main", point = hub("paste") },
     { new = 5, words = "**Bosses** has the boss list. Pick the boss; **Post** tells everybody their assignment, and the buffs the first time. **Set up groups** moves people to their groups. Both need raid leader or assistant.",
       small = "In the tour these buttons only say what they would do.", at = "bosses", point = main("bossbuttons") },
@@ -617,7 +618,7 @@ local function roles()
 end
 
 local function may(course, role)
-  return course == "basics" or course == "lead" and (role.lead or role.officer) or course == "loot" and role.officer or false
+  return course == "basics" or course == "lead" and role.lead or course == "loot" and role.officer or false
 end
 
 -- a whole new chapter: every step new, and this player finished every other chapter of its course, of which there is one at least
@@ -1317,7 +1318,7 @@ function X.Start(what)
   local role = X.role or roles()
   local chapters = type(what) == "table" and what or plan(what, role)
   if #chapters == 0 then return end
-  if type(what) == "table" and not may(chapters[1].course, role) then return say("the Recruit page is for raid leaders and officers") end
+  if type(what) == "table" and not may(chapters[1].course, role) then return say("the Recruit page is for " .. (role.listed and "raid leaders" or "raid leaders and officers")) end
   local fresh = not V.testing
   if fresh then
     real, wasOpen = SlowPatrolDB.loot, M.Shown()

@@ -22,7 +22,7 @@ local BAR = { { "votes", "Votes" }, { "won", "Your loot" }, { "me", "Your assign
 local function forRole(list, role)
   local out = {}
   for _, x in ipairs(list) do
-    if not x[3] or x[3] == "lead" and (role.lead or role.officer) or x[3] == "officer" and role.officer then
+    if not x[3] or x[3] == "lead" and role.lead or x[3] == "officer" and role.officer then
       out[#out + 1] = { key = x[1], label = x[2], sub = x.sub or false }
     end
   end
@@ -295,8 +295,12 @@ local function roles()
   local r = {}
   r.officer = V and try(V, "Officer", me()) and true or false
   local f = Raid and try(Raid, "Facts")
+  local marked
+  if V then marked = try(V, "Lead", me()) end  -- nil: the website sent no list
+  r.listed = marked ~= nil
   -- without the loot part nobody can be told to be an officer: then these pages are everybody's, as before
-  r.lead = r.officer or not V or db().lead == "always" or f and f.rank > 0 and f.inRaid and true or false
+  if r.listed then r.lead = marked
+  else r.lead = r.officer or not V or db().lead == "always" or f and f.rank > 0 and f.inRaid and true or false end
   return r
 end
 H.Roles = roles
@@ -466,8 +470,8 @@ function H.Windows(anchor)
   for _, d in ipairs(H.Bar(now)) do
     if d.key == "raidbar" then table.insert(keys, 1, d) else keys[#keys + 1] = d end
   end
-  if now.lead or now.officer then keys[#keys + 1] = { key = "notes", label = WINDOWS.notes.label } end
-  if now.lead or now.officer or try(Raid, "Asked") then keys[#keys + 1] = { key = "order", label = WINDOWS.order.label } end
+  if now.lead then keys[#keys + 1] = { key = "notes", label = WINDOWS.notes.label } end
+  if now.lead or try(Raid, "Asked") then keys[#keys + 1] = { key = "order", label = WINDOWS.order.label } end
   keys[#keys + 1] = { key = "main", label = WINDOWS.main.label }
   local options = {}
   for i, d in ipairs(keys) do
@@ -567,7 +571,7 @@ local function factLines(c, f)
   if not f then
     put(NOTLOADED) put("") put(NOTLOADED) put(NOTLOADED)
   else
-    local lead = role.lead or role.officer
+    local lead = role.lead
     if lead and f.title then
       put(join(f.title, f.here and f.here .. " of " .. f.of .. " here"), f.missing and "missing " .. f.missing)
     elseif lead and not f.data then
@@ -1036,12 +1040,12 @@ local function general()
     { name = "Font", choices = fonts, value = function() return U.Face() end, set = function(v) shell.face(v) end,
       line = function() return "Or: a font your addons share. Words already drawn change at the next /reload." end },
   }
-  if not role.officer then
+  if not (role.officer or role.listed) then
     list[#list + 1] = { name = "Raid lead pages", choices = function() return { { "When I lead or assist a raid", "lead" }, { "Always", "always" } } end,
       value = function() return db().lead == "always" and "always" or "lead" end, set = function(v) db().lead = v == "always" and v or nil end,
       line = function() return "Bosses and Recruit. Changes show the next time the window opens." end }
   end
-  if Raid and Raid.Height and (role.lead or role.officer) then
+  if Raid and Raid.Height and role.lead then
     list[#list + 1] = { name = "Boss bar height", choices = function()
       return { { "305" .. DOT .. "least", 305 }, { "356", 356 }, { "419", 419 }, { "486", 486 }, { "566", 566 }, { "646", 646 } }
     end, value = function() return try(Raid, "Height") end, set = function(v) try(Raid, "Height", v) end,
@@ -1368,6 +1372,7 @@ function H.Go(key, force)
   if key == "options" then key = "general" end
   local listed = key and nav[key] and nav[key]:IsShown()
   if not (listed or force and key) then key = current or "tonight" end
+  if role.listed and not role.lead and (key == "bosses" or key == "recruit") then key = "tonight" end  -- not by a command either
   current, boxed, note = key, nil, nil
   if not (V and V.testing) then db().last = key end
   U.Unchoose()
@@ -1407,13 +1412,14 @@ function H.Open(page)
   end
   if role.lead or role.officer then pasteButton:Show() else pasteButton:Hide() end
   -- a page whose options depend on who you are is made again
-  if frames.general and frames.general.officer ~= role.officer then
+  local who = tostring(role.officer) .. tostring(role.lead) .. tostring(role.listed)
+  if frames.general and frames.general.who ~= who then
     frames.general:Hide()
     frames.general = nil
   end
   if not frames.general then
     frames.general = general()
-    frames.general.officer = role.officer
+    frames.general.who = who
   end
   local want = page
   if not want then

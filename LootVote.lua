@@ -138,13 +138,22 @@ function V.Settings()  -- voteSecs: this officer's own choice, else the website'
   local s = db.settings or {}
   return { base = s.base or L.BASE, secs = not V.testing and SlowPatrolDB.voteSecs or s.secs or L.SECS, pug = s.pug, tiers = s.tiers or L.TIERS, slots = s.slots, items = s.items,
     alts = s.alts or {}, ranks = s.ranks or { [0] = true, [1] = true }, ep = s.ep or { start = 50, every = 15, tick = 10, boss = 20 },
-    nights = s.nights or {}, recipe = s.recipe or L.RECIPE, rules = s.rules or {}, de = s.de or {} }
+    nights = s.nights or {}, recipe = s.recipe or L.RECIPE, rules = s.rules or {}, de = s.de or {}, leads = s.leads }
 end
 
 function V.Officer(name)
   local g = V.InGuild() and V.Guild()
   local m = g and name and g[name]
   return m and V.Settings().ranks[m.rank] and true or false
+end
+
+-- whether this player gets the raid-lead parts, by the website's list (a lead's alts count). nil: there is no list, and whoever asks
+-- decides as before
+function V.Lead(name)
+  if not (db and name) then return nil end
+  local s = V.Settings()
+  if not s.leads then return nil end
+  return (s.leads[name] or s.leads[L.Person(s.alts, name)]) and true or false
 end
 
 -- name -> {unit, class} of your group, yourself included
@@ -520,7 +529,7 @@ local KINDS = { base = true, timer = true, pug = true, ranks = true, tier = true
 local setBoxes, asked, askers = {}, nil, nil
 -- Passed on as "base;<line>": an addon before 1.16.0 keeps such a line with its copy (so the sum matches, and it passes it on) but reads
 -- nothing from it. "crafter" and "rankgroup" are never passed on
-local WRAPPED = { rule = true, recipe = true, de = true }
+local WRAPPED = { rule = true, recipe = true, de = true, lead = true }
 local LINE = 200  -- bytes of a passed line; a longer list of names goes over several
 
 -- -1: none that can be passed on; 0: from a website that does not name the time
@@ -540,13 +549,13 @@ local function readText(loot)
     if WRAPPED[line:match("^base;(%l+);") or ""] then line = line:sub(6) end
     local kind = line:match("^(%l+);") or ""
     if KINDS[kind] then own[#own + 1] = line
-    elseif kind == "de" then
+    elseif kind == "de" or kind == "lead" then
       local now
-      for name in line:sub(4):gmatch("[^,]+") do
+      for name in line:sub(#kind + 2):gmatch("[^,]+") do
         if now and #now + #name < LINE then now = now .. "," .. name
         else
           if now then own[#own + 1] = now end
-          now = "base;de;" .. name
+          now = "base;" .. kind .. ";" .. name
         end
       end
       own[#own + 1] = now
@@ -647,6 +656,7 @@ local function settings(text, channel, sender, officer)
   if sum(set.lines) == ph then
     db.settings = set
     changed()
+    U.Try(ns.Raid, "Paint")  -- a new list of raid leaders: what is no longer this player's closes
   end
   return true
 end
@@ -1829,6 +1839,7 @@ function V.Paste(text)
   if not older then
     news = version() < 0 or sum(set.lines) ~= sum(db.settings.lines)
     db.settings = set
+    U.Try(ns.Raid, "Paint")
     if V.Officer(V.Me()) then
       db.crafters, db.rankgroup = next(crafters) and crafters or nil, next(groups) and groups or nil
     end
@@ -1932,11 +1943,12 @@ function V.Loaded(shared)
   db.seen = kept
   -- a copy received by an older version holds the lines it could not read
   local s = db.settings
-  if type(s) == "table" and s.lines and not s.rules then
+  if type(s) == "table" and s.lines and (not s.rules or not s.leads and table.concat(s.lines, "\n"):find("base;lead;", 1, true)) then
     db.settings = readText("SPL1;0;" .. (s.v or 0) .. "\n" .. table.concat(s.lines, "\n"))
     db.settings.v = s.v
   end
   V.Use(db)
+  U.Try(ns.Raid, "Paint")  -- the list of raid leaders is here: a Boss bar left open by who is none closes
   if running then C_Timer.After(3, again) end
   if has(C_ChatInfo, "RegisterAddonMessagePrefix") then
     C_ChatInfo.RegisterAddonMessagePrefix(RECORD)

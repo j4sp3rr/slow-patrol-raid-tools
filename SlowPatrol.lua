@@ -1100,7 +1100,15 @@ local function readPaste()
     lootRead, pasted = read, rest or pasted
   end
   local function to(page)  -- to the page the text is about, where this player has it
-    if hubbed then U.Try(Hub, "Go", page) else showList() end
+    if hubbed then U.Try(Hub, "Open", page) else showList() end  -- anew: the loot part may just have made you a raid leader
+  end
+  -- the website names its raid leaders and you are none: the loot part is read, groups and scores are not kept
+  if Vote and U.Try(Vote, "Lead", U.Try(Vote, "Me")) == false then
+    local results, weights_ = Text.Split(pasted)
+    if (Raid and Raid.Parse(pasted)) or results or weights_ then
+      back()
+      return say("Groups and scores not kept: the website does not mark you Raid leader" .. (lootRead and ". " .. lootRead or ""))
+    end
   end
   local raidRead = Raid and Raid.Read(pasted)
   if raidRead then
