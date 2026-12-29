@@ -1,6 +1,7 @@
 -- Who in the raid lacks the addon (the officers' window "Addon check"), and whether a newer version is out (everybody's pop-up).
 -- Nothing here goes to chat or to raiders, and neither window of the check opens by itself.
 local _, ns = ...
+if setfenv and ns.RaidEnv then setfenv(1, ns.RaidEnv) end  -- the practice raid puts its pretend world there
 local U, V = ns.UI, ns.LootVote
 if not (V and V.Shared) then return end  -- the loot part did not load, or is another version
 local T = U.T
@@ -20,8 +21,11 @@ local function number(v)
   if a then return tonumber(a) * 1e8 + tonumber(b) * 1e4 + tonumber(c) end
 end
 
+local pretend  -- practice only: a version for a build whose own one is no number (Staging)
+function C.Pretend(mine) pretend = mine end
+
 local function own()
-  local v = V.Version()
+  local v = pretend or V.Version()
   return number(v) and v or nil
 end
 
@@ -37,6 +41,7 @@ local function kept() return type(SlowPatrolDB.check) == "table" and SlowPatrolD
 -- ---------------------------------------------------------------- the check of the raid
 
 local answers = {}  -- name -> what their addon said in this session
+local told = {}  -- version -> the guild members who named it
 local result, asking, win
 local wasRaid = false  -- this session saw a raid: leaving it ends the skips
 
@@ -289,7 +294,6 @@ end
 
 -- ---------------------------------------------------------------- a newer version
 
-local told = {}  -- version -> the guild members who named it
 local heardBy  -- the highest version somebody else answered with, while this player's answer waits
 local pop
 
@@ -416,7 +420,8 @@ end
 local function roster()
   local raid = IsInRaid() and true or false
   if wasRaid and not raid then
-    kept().skip, result, known, answers = {}, nil, {}, {}
+    kept().skip, result, known, answers, pretend = {}, nil, {}, {}, nil
+    for v in pairs(told) do told[v] = nil end
   end  -- the raid is over
   wasRaid = raid
   if not raid then return changed() end
