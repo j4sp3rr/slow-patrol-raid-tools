@@ -134,11 +134,29 @@ function V.SecsField(parent, changed)
   return e
 end
 
+-- the guild of this character as the game names it, "name-realm"; nil while it does not say
+local function guildKey()
+  if type(GetGuildInfo) ~= "function" then return nil end
+  local name, _, _, realm = GetGuildInfo("player")
+  name, realm = main.plain(name), main.plain(realm)
+  if not name then return nil end
+  realm = realm or type(GetRealmName) == "function" and main.plain(GetRealmName()) or ""
+  return name .. "-" .. realm:gsub("[%s%-]", "")
+end
+
+-- the list of raid leaders belongs to the guild it came in for. Unknown on either side: it counts
+local function ourList()
+  if not V.InGuild() then return false end
+  local want = db.settings and db.settings.leadGuild
+  local now = want and guildKey()
+  return not now or now == want
+end
+
 function V.Settings()  -- voteSecs: this officer's own choice, else the website's
   local s = db.settings or {}
   return { base = s.base or L.BASE, secs = not V.testing and SlowPatrolDB.voteSecs or s.secs or L.SECS, pug = s.pug, tiers = s.tiers or L.TIERS, slots = s.slots, items = s.items,
     alts = s.alts or {}, ranks = s.ranks or { [0] = true, [1] = true }, ep = s.ep or { start = 50, every = 15, tick = 10, boss = 20 },
-    nights = s.nights or {}, recipe = s.recipe or L.RECIPE, rules = s.rules or {}, de = s.de or {}, leads = s.leads }
+    nights = s.nights or {}, recipe = s.recipe or L.RECIPE, rules = s.rules or {}, de = s.de or {}, leads = s.leads and ourList() and s.leads or nil }
 end
 
 function V.Officer(name)
@@ -535,6 +553,34 @@ local LINE = 200  -- bytes of a passed line; a longer list of names goes over se
 -- -1: none that can be passed on; 0: from a website that does not name the time
 local function version() return db.settings and db.settings.lines and (db.settings.v or 0) or -1 end
 
+local function leadLine(line) return line:find("^base;lead;") ~= nil end
+local unnamed  -- the list that came in before the game had named the guild
+
+-- a copy that says nothing about raid leaders (an older site, or passed on by 1.1.0) leaves the list that was there, and it goes on
+-- with what this addon passes on; a copy that does, replaces it
+local function keepLeads(set)
+  local old = db.settings
+  if set.leads ~= nil then
+    set.leadGuild = guildKey()
+    if not set.leadGuild then unnamed = set end
+  elseif old and old.leads ~= nil then
+    set.leads, set.leadGuild = old.leads, old.leadGuild
+    for _, line in ipairs(old.lines or {}) do
+      if leadLine(line) then set.lines[#set.lines + 1] = line end
+    end
+  end
+end
+
+-- what this character passes on: another guild's list of raid leaders is not this guild's
+local function outLines()
+  if ourList() then return db.settings.lines end
+  local out = {}
+  for _, line in ipairs(db.settings.lines) do
+    if not leadLine(line) then out[#out + 1] = line end
+  end
+  return out
+end
+
 local function sum(lines)
   local h = 7
   for c in table.concat(lines, "\n"):gmatch(".") do h = (h * 31 + c:byte()) % 2147483647 end
@@ -584,11 +630,11 @@ local function sendSettings(text, channel, target, key)
 end
 
 local function offer(channel, target)
-  sendSettings(("V %d %d"):format(version(), version() >= 0 and sum(db.settings.lines) or 0), channel, target, "V" .. channel .. (target or ""))
+  sendSettings(("V %d %d"):format(version(), version() >= 0 and sum(outLines()) or 0), channel, target, "V" .. channel .. (target or ""))
 end
 
 local function pass(channel, target)
-  local lines = db.settings.lines
+  local lines = outLines()
   local parts = L.Chunks((" "):rep(40), lines, "\t")  -- 40: room for the words in front
   for i, p in ipairs(parts) do
     sendSettings(("P %d %d %d/%d %s"):format(version(), sum(lines), i, #parts, p:sub(41)), channel, target)
@@ -614,7 +660,7 @@ local function settings(text, channel, sender, officer)
   if v then
     v, h = tonumber(v), tonumber(h)
     if officer and v > version() then
-      if version() >= 0 and h == sum(db.settings.lines) then
+      if version() >= 0 and h == sum(outLines()) then
         db.settings.v = v
       elseif not (asked and asked.v >= v) then  -- one officer is enough
         want(v, sender, 1)
@@ -654,9 +700,11 @@ local function settings(text, channel, sender, officer)
   setBoxes[sender], asked = nil, nil
   local set = readText("SPL1;0;" .. pv .. "\n" .. table.concat(box.parts, "\t"):gsub("\t", "\n"))
   if sum(set.lines) == ph then
+    keepLeads(set)
     db.settings = set
     changed()
     U.Try(ns.Raid, "Paint")  -- a new list of raid leaders: what is no longer this player's closes
+    U.Try(V.hub, "Again")
   end
   return true
 end
@@ -1837,9 +1885,11 @@ function V.Paste(text)
   local set, entries, bad, crafters, groups = readText(loot)
   local older, news = set.v < version(), nil
   if not older then
+    keepLeads(set)
     news = version() < 0 or sum(set.lines) ~= sum(db.settings.lines)
     db.settings = set
     U.Try(ns.Raid, "Paint")
+    U.Try(V.hub, "Again")
     if V.Officer(V.Me()) then
       db.crafters, db.rankgroup = next(crafters) and crafters or nil, next(groups) and groups or nil
     end
@@ -1943,9 +1993,9 @@ function V.Loaded(shared)
   db.seen = kept
   -- a copy received by an older version holds the lines it could not read
   local s = db.settings
-  if type(s) == "table" and s.lines and (not s.rules or not s.leads and table.concat(s.lines, "\n"):find("base;lead;", 1, true)) then
+  if type(s) == "table" and s.lines and (not s.rules or s.leads == nil and table.concat(s.lines, "\n"):find("base;lead;", 1, true)) then
     db.settings = readText("SPL1;0;" .. (s.v or 0) .. "\n" .. table.concat(s.lines, "\n"))
-    db.settings.v = s.v
+    db.settings.v, db.settings.leadGuild = s.v, s.leadGuild
   end
   V.Use(db)
   U.Try(ns.Raid, "Paint")  -- the list of raid leaders is here: a Boss bar left open by who is none closes
@@ -1993,6 +2043,11 @@ end
 function V.Event(event)
   if event == "GUILD_ROSTER_UPDATE" then
     members, partial = nil, nil
+    if db then  -- the guild may be named only now: the pages follow
+      if unnamed and db.settings == unnamed and guildKey() then unnamed.leadGuild, unnamed = guildKey(), nil end
+      U.Try(ns.Raid, "Paint")
+      U.Try(V.hub, "Again")
+    end
   elseif event == "GET_ITEM_INFO_RECEIVED" and db then  -- dozens come at once: the first now, one repaint for all the others
     if loading then loading = 2 return end
     loading = 1

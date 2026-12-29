@@ -765,7 +765,8 @@ function L.ReadPaste(text)
     elseif kind == "de" and #f == 2 then
       for name in f[2]:gmatch("[^,]+") do set.de[#set.de + 1], ok = name, true end
     elseif kind == "lead" and #f == 2 then  -- who the website marks as raid leader; no such line: unknown, set.leads stays nil
-      for name in f[2]:gmatch("[^,]+") do
+      if f[2] == "-" then set.leads, ok = false, true end  -- nobody is marked: a list that was kept ends
+      for name in f[2] ~= "-" and f[2]:gmatch("[^,]+") or function() end do
         set.leads = set.leads or {}
         set.leads[name], ok = true, true
       end

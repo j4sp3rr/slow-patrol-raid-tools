@@ -1043,11 +1043,18 @@ local function show(what)
   settle()
 end
 
+local showBox
 local function showList()
   boxText = nil
   box:ClearFocus()
   readButton:Hide()
   if hubbed and at ~= "recruit" and at ~= "bosses" then return body:Hide() end
+  -- the old window, when the pages did not load: Recruit and Bosses are for raid leaders here too. An officer still pastes
+  if not hubbed and Vote and U.Try(Vote, "Lead", U.Try(Vote, "Me")) == false then
+    local officer = U.Try(Vote, "Officer", U.Try(Vote, "Me"))
+    local words = "Recruit and Bosses are for raid leaders."
+    return showBox(not officer and "" or nil, officer and words .. " The website's text: press Ctrl+V, then Read." or words)
+  end
   show(view == "raid" and "raid" or "list")
   paint()
 end
@@ -1058,7 +1065,7 @@ local function back()
 end
 
 -- copy: the text, selected. paste: empty, with a button to read it. names: it is the list's names
-local function showBox(text, help, more, names)
+function showBox(text, help, more, names)
   if ns.practice and text then
     text, help, more = "Practice raid: nothing to paste.", "Stop practice to copy your real data", nil
   elseif ns.staging and text then  -- the staging copy (tools/make_staging_copy.py): its data never goes to the website

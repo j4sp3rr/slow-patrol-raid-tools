@@ -1216,10 +1216,13 @@ local function buildAddon()
   text(f, T.small, T.why, T.pad, 132, room - 200, true):SetText("A tour of the buttons with invented people, on your own screen only.")
   f.learn = U.Button(f, "Open", function() H.Go("learn") end)
   f.learn:SetPoint("TOPRIGHT", -T.pad, -130)
-  head("Text from the website", 170)
-  text(f, T.small, T.why, T.pad, 192, room - 220, true):SetText("Groups, prices and points, gear answers: copy on the website, paste here.")
+  local heading = text(f, T.body, T.head, T.pad, 170, 200)
+  heading:SetText("Text from the website")
+  local why = text(f, T.small, T.why, T.pad, 192, room - 220, true)
+  why:SetText("Groups, prices and points, gear answers: copy on the website, paste here.")
   f.paste = U.Button(f, "Paste from the website", function() shell.paste() end)
   f.paste:SetPoint("TOPRIGHT", -T.pad, -190)
+  f.pasting = { heading, why, f.paste }
   f.whoHead = text(f, T.body, T.head, T.pad, 232, 200)
   f.whoHead:SetText("In the raid")
   f.whoScroll, f.whoList = scroller(f, T.pad, 256, room - 200, HIGH - 264)
@@ -1237,6 +1240,7 @@ local function paintAddon(f)
   f.check:SetText(lines and table.concat(lines, "\n") or NOTLOADED)
   f.checkList:SetHeight(math.max(1, math.ceil(f.check:GetStringHeight() or 0)))
   local officer = role.officer
+  for _, x in ipairs(f.pasting) do show(x, not role.listed or role.lead or officer) end  -- as the button at the top
   for _, x in ipairs({ f.whoHead, f.whoScroll, f.ask }) do show(x, officer) end
   if officer then
     local asking = try(V, "Asking")
@@ -1433,6 +1437,13 @@ function H.Open(page)
     ticking = true
     C_Timer.After(1, function() U.Try(H, "Tick") end)
   end
+end
+
+-- who this player is may change while the window is open (the guild gets named, a new list of raid leaders): the pages follow
+function H.Again()
+  if not (win and win:IsShown() and current) or boxed or V and V.testing then return end
+  local now = roles()
+  if now.lead ~= role.lead or now.listed ~= role.listed or now.officer ~= role.officer then H.Open(current) end
 end
 
 -- for the tour (LootTest.lua): what its ring goes round, the window, and whether those are words
