@@ -971,6 +971,7 @@ end
 local WIDE, TALL, TITLE = 520, 462, 36
 local LINE, LISTTOP, LISTH, ITEMTOP, ITEMH = 44, 102, 132, 234, 170
 local HIGH = TALL  -- the height the player chose, at least TALL
+local NOTE = WIDE - 12 - 21  -- the line at the bottom: up to the grip's arrow
 -- half of the extra height goes to the list of items, in whole lines and at most three more; the rest to the table of names
 local function room(high)
   local more = math.min(3, math.max(0, math.floor((high - TALL) / 2 / LINE))) * LINE
@@ -2079,7 +2080,7 @@ function M.Draw()
   end
   table.sort(said, function(a, b) return a[1] < b[1] or a[1] == b[1] and a[2] < b[2] end)
   local words = said[1] and said[1][2] or ""
-  win.note:SetText(fit(words, WIDE - 2 * T.pad - 30, T.small))
+  win.note:SetText(fit(words, NOTE, T.small))
   U.Ink(win.note, words:find("^!") and T.amber or T.label)
   local _, trades = counts()
   U.Able(win.tell, not V.hand and "The list to hand out is not there" or V.Locked() and V.LOCK or trades == 0 and "Nothing to trade" or nil)
@@ -2286,7 +2287,7 @@ local function build()
   win.tell = U.Button(body, "Tell the raid", function() U.Try(V.hand, "Tell") end)
   win.copy = U.Button(body, "Copy for the website", V.Copy)
   win.note = U.Text(body, T.small, T.label)
-  win.note:SetSize(WIDE - 2 * T.pad - 30, 15)  -- the corner is the grip's
+  win.note:SetSize(NOTE, 15)  -- ends before the grip's arrow
   local function place()  -- what stands lower in a taller window
     win.scroll:SetSize(LISTW, LISTH)
     rule:SetPoint("TOPLEFT", 0, -(ITEMTOP - 1))
