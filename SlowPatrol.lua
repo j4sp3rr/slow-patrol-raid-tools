@@ -173,9 +173,47 @@ local function specOf(spec, class)
   return spec
 end
 
--- the single players of whatever search the client has (ours, LFG Forever's or Blizzard's); never searches
+-- Found players belong to their zone. The game holds the results of one search: owner is the zone they were found for, asked the zone
+-- of our own search while its answer is out (then what the game holds is not read), lists what each zone's last search found
+-- shown: the zone `found` was made for. One table: the file is at Lua's limit of locals
+local Z = { lists = {} }
+local zone  -- written further down
+
+-- the game's last search -> single players of every level, and how many cannot be read; nil when it gives nothing
+function Z.game()
+  if not (C_LFGList and C_LFGList.GetFilteredSearchResults) then return end
+  local _, ids = C_LFGList.GetFilteredSearchResults()
+  if secret(ids) then return {}, 1 end
+  if not readable(ids) then return end
+  local players, unread = {}, 0
+  for _, id in ipairs(ids) do
+    local r
+    if not secret(id) then r = C_LFGList.GetSearchResultInfo(id) end
+    local gone = not secret(id) and not secret(r) and r == nil
+    local n = readable(r) and plain(r.numMembers)
+    if gone then
+    elseif not n then
+      unread = unread + 1
+    elseif n == 1 and not plain(r.hasSelf) and not plain(r.isDelisted) then
+      local p = C_LFGList.GetSearchResultPlayerInfo(id, 1)
+      -- the name exactly as the client has it goes to InviteUnit
+      local raw = readable(p) and (plain(r.leaderName) or plain(p.name))
+      if not raw then
+        unread = unread + 1
+      else
+        local offered = readable(p.lfgRoles) and p.lfgRoles or {}
+        players[#players + 1] = { name = Text.Name(raw), invite = raw, class = plain(p.classFilename),
+          level = Text.Level(plain(p.level)), listedSpec = specOf(plain(p.specName), plain(p.classFilename)),
+          roles = Text.Roles(plain(offered.tank), plain(offered.healer), plain(offered.dps)) }
+      end
+    end
+  end
+  return players, unread
+end
+
+-- the players of the zone that is picked; never searches
 local function readSearch()
-  found, hiddenResults, underLevel = {}, 0, 0
+  found, hiddenResults, underLevel, Z.shown = {}, 0, 0, zone()
   if trial then
     for _, p in ipairs(trial.searched and trial.found or {}) do
       local who = {}
@@ -184,35 +222,24 @@ local function readSearch()
     end
     return
   end
-  if cleared or not (C_LFGList and C_LFGList.GetFilteredSearchResults) then return end
-  local _, ids = C_LFGList.GetFilteredSearchResults()
-  if secret(ids) then hiddenResults = 1 return end
-  if not readable(ids) then return end
-  for _, id in ipairs(ids) do
-    local r
-    if not secret(id) then r = C_LFGList.GetSearchResultInfo(id) end
-    local gone = not secret(id) and not secret(r) and r == nil
-    local n = readable(r) and plain(r.numMembers)
-    if gone then
-    elseif not n then
-      hiddenResults = hiddenResults + 1
-    elseif n == 1 and not plain(r.hasSelf) and not plain(r.isDelisted) then
-      local p = C_LFGList.GetSearchResultPlayerInfo(id, 1)
-      -- the name exactly as the client has it goes to InviteUnit
-      local raw = readable(p) and (plain(r.leaderName) or plain(p.name))
-      if not raw then
-        hiddenResults = hiddenResults + 1
-      else
-        local offered = readable(p.lfgRoles) and p.lfgRoles or {}
-        local who = { name = Text.Name(raw), invite = raw, class = plain(p.classFilename),
-          level = Text.Level(plain(p.level)), listedSpec = specOf(plain(p.specName), plain(p.classFilename)),
-          roles = Text.Roles(plain(offered.tank), plain(offered.healer), plain(offered.dps)) }
-        if SlowPatrolDB.level60 ~= false and who.level and who.level ~= 60 then  -- an unknown level stays
-          underLevel = underLevel + 1
-        else
-          found[#found + 1] = who
-        end
-      end
+  if cleared then return end
+  if not Z.asked then
+    local players, unread = Z.game()
+    if players and (Z.owner or #players > 0 or unread > 0) then
+      Z.owner = Z.owner or Z.shown
+      Z.lists[Z.owner] = { players = players, unread = unread }
+    end
+  end
+  local list = Z.lists[Z.shown]
+  if not list then return end
+  hiddenResults = list.unread
+  for _, p in ipairs(list.players) do
+    if SlowPatrolDB.level60 ~= false and p.level and p.level ~= 60 then  -- an unknown level stays
+      underLevel = underLevel + 1
+    else
+      local who = {}
+      for k, v in pairs(p) do who[k] = v end
+      found[#found + 1] = who
     end
   end
 end
@@ -229,7 +256,7 @@ end
 local function store() return trial or SlowPatrolDB end
 
 -- the zone Recruit is about: the one picked or last pasted, else the pasted groups', else the first
-local function zone()
+function zone()
   return store().zone or Raid and Raid.Title and Text.ZoneOf(U.Try(Raid, "Title")) or Text.ZONES[1]
 end
 
@@ -287,6 +314,7 @@ end
 
 -- the search list, best first, without your own group; plus how many were left out because no open place fits them
 local function searchPlayers()
+  if Z.shown ~= zone() then readSearch() end
   local ranked, out, have = {}, {}, inGroup()
   for _, p in ipairs(found) do
     if not have[p.name] then
@@ -605,8 +633,8 @@ local function paintSearch(o)
     head, text = "No players yet.", (o.title .. " is not in the game's raid list") .. "."
   elseif cleared then
     head, text = "Cleared.", "Press 1 Search, or More, Reread the last search."
-  elseif search.ending == "answered" then
-    head, text = "Nobody is looking for " .. (search.label or o.label) .. " right now.", "Search again later."
+  elseif Z.lists[zone()] or trial and search.ending == "answered" then
+    head, text = "Nobody is looking for " .. o.label .. " right now.", "Search again later."
   else
     head, text = "No players yet.", "Press 1 Search. Single players looking for " .. o.label .. " show up here."
   end
@@ -1203,6 +1231,7 @@ end
 
 local function ended(how, why)
   tell(how, why)
+  Z.asked = nil  -- refused: the game still holds what it held
   search.running, search.pending, search.ending, search.why = false, false, how, why
   greys()
   refresh()
@@ -1231,6 +1260,7 @@ local function doSearch()
   unmatched(o)
   -- categoryID, filter, preferred filters, languages, cross-faction, advanced filter, activities: as Blizzard's own Browse tab
   tell("asked")
+  Z.asked = zone()
   if not pcall(C_LFGList.Search, o.category, 0, 0, all, false, nil, o.mine) then return ended("refused") end
   C_Timer.After(ANSWER, function()
     if s.token ~= token or not s.running then return end
@@ -1247,6 +1277,7 @@ local function pickZone()
   for i, name in ipairs(zones()) do options[i] = { name, name } end
   U.Choose(raidButton, options, function(name)
     store().zone = name
+    readSearch()
     say("")
     unmatched(raidChoice())
     paint()
@@ -1267,7 +1298,7 @@ end
 local function clearList()
   if refusedInTour("Clear would forget the players and gear answers") then return end
   if run then finish("") end
-  cleared, inspected, SlowPatrolDB.results, search.ending = true, {}, {}, nil
+  cleared, inspected, SlowPatrolDB.results, search.ending, Z.lists = true, {}, {}, nil, {}
   if view == "whispers" then SlowPatrolDB.whispers = {} end
   readSearch()
   showList()
@@ -1282,7 +1313,9 @@ local function more()
     if v == "level" then SlowPatrolDB.level60 = not on else cleared, search.ending = false, nil end
     readSearch()
     showList()
-    if v == "reread" and view == "search" then say(#found .. " players in the last search") end
+    if v == "reread" and view == "search" then
+      say(Z.owner and Z.owner ~= zone() and "The last search was for " .. Z.owner .. ": pick it to see its players" or #found .. " players in the last search")
+    end
   end, "")
 end
 
@@ -1788,6 +1821,8 @@ U.On(events, "OnEvent", function(_, event, first, ...)
     U.Try(Vote, "Event", event)
   elseif event == "LFG_LIST_SEARCH_RESULTS_RECEIVED" or event == "LFG_LIST_SEARCH_RESULT_UPDATED" then
     if event == "LFG_LIST_SEARCH_RESULTS_RECEIVED" then  -- ours, or a search made elsewhere: the game keeps one
+      -- ours goes to the zone it was asked for; one made in the game's own finder to the zone that is picked now
+      Z.owner, Z.asked = Z.asked or zone(), nil
       cleared, search.running, search.pending = false, false, true
       greys()
     end

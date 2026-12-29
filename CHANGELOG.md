@@ -4,6 +4,7 @@
 - When the website's text names its raid leaders, Bosses, Recruit and the Boss bar are for them only, alts included. Raid assist or officer rank alone no longer opens them, and the option "Raid lead pages" is gone. Tanks still get the tank question, everybody their assignments
 - Without such names in the text, nothing changes
 - Recruit: the zone and the raid are two lists at the right. Every zone keeps its pasted text, and with two raids you pick Raid 1 or Raid 2. All raids is gone
+- Recruit: the players a search found stay with their zone. Picking another zone shows that zone's own last search
 
 **Loot masters**
 - Closed votes of the evening stay on the Loot page after a /reload
