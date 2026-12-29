@@ -1067,26 +1067,29 @@ function U.Grip(w, o)
   g:SetPoint("BOTTOMRIGHT")
   if g.SetFrameLevel and w.GetFrameLevel then g:SetFrameLevel(w:GetFrameLevel() + 10) end
   g:EnableMouse(true)
-  local mark
-  if ns.textures then
-    mark = texture(g, o.tall and "gripv" or "grip", "OVERLAY")
-    mark:SetSize(T.icon, T.icon)
-  else
-    mark = U.Text(g, T.small, T.why)
-    mark:SetText(o.tall and "^v" or "<>")
-  end
+  local mark = CreateFrame("Frame", nil, g)  -- six squares of 4, gaps of 2, a triangle in the corner
+  mark:SetSize(16, 16)
   mark:SetPoint("BOTTOMRIGHT", -5, 5)
-  g.mark = mark
+  local squares = {}
+  for row = 1, 3 do
+    for col = 4 - row, 3 do
+      local sq = U.Solid(mark, T.why, "OVERLAY")
+      sq:SetSize(4, 4)
+      sq:SetPoint("TOPLEFT", (col - 1) * 6, -(row - 1) * 6)
+      squares[#squares + 1] = sq
+    end
+  end
+  g.mark, g.squares = mark, squares
   function g.paint()
-    local hex = (g.over or g.from) and T.accent or T.why
-    if ns.textures then mark:SetVertexColor(rgb(hex)) else U.Ink(mark, hex) end
+    local r, gr, bl = rgb((g.over or g.from) and T.accent or T.why)
+    for _, sq in ipairs(squares) do sq:SetColorTexture(r, gr, bl, 1) end
   end
   g.paint()
   U.On(g, "OnEnter", function()
     g.over = true
     g.paint()
     GameTooltip:SetOwner(g, "ANCHOR_TOP")
-    GameTooltip:SetText(o.tall and "Drag: show more or fewer lines" or "Drag: make this window larger or smaller")
+    GameTooltip:SetText("Drag: make this window larger or smaller")
     GameTooltip:Show()
   end)
   U.On(g, "OnLeave", function()
