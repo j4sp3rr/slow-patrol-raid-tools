@@ -335,28 +335,100 @@ function M.Ask()
   U.Try(V, "Hello")  -- and the record, now: an award the crash lost should be here before its vote is
 end
 
-local function awardedSince(item, t)
-  for id, e in pairs(V.Entries()) do
-    if e.kind == "gp" and e.item == item and e.t >= t and L.Seq(id) == V.Me() then return true end
+local MOST_BACK = 20  -- votes that come back at once
+local ended = {}  -- votes the raiders say are over: id -> { item, who = the winner, opened }
+local used = {}  -- awards that already stand for a vote, so that a late answer does not count one twice
+
+-- an award in the record of `item` since `opened`, to `who` or to anybody, by any officer: one vote's each (`used`)
+local function award(used, item, opened, who)
+  local entries = V.Entries()
+  local undone = L.Undone(entries)
+  for id, e in pairs(entries) do
+    if e.kind == "gp" and e.item == item and e.t >= opened and (not who or e.who == who) and not undone[id] and not used[id] then
+      used[id] = true
+      return true
+    end
   end
-  return false
+end
+
+-- the price and tiers the settings say for this item today
+local function mine(item)
+  local set, recipe = V.Settings(), V.Recipe(item)
+  local full = recipe and set.recipe.gp or not recipe and L.Price(set, item, V.EquipLoc(item)) or nil
+  return full, recipe and L.RecipeTiers(set.recipe) or set.tiers
+end
+
+local function tiersOf(tiers)
+  return (L.OpenMessage({ id = "-", item = 0, secs = 0, price = 0, tiers = tiers }):match("^O %- 0 0 0 (.+)$"))
+end
+
+-- the copy to use of one vote, the one that agrees with the settings if there is one, and what the loot master should know about it
+local function choose(c)
+  local full, tiers = mine(c.item)
+  local want, best = tiersOf(tiers)
+  for _, o in ipairs(c.copies) do
+    if o.price == full and tiersOf(o.tiers) == want then best = o break end
+  end
+  best = best or c.copies[1]
+  local notes, name = {}, V.ItemName(c.item)
+  for _, o in ipairs(c.copies) do
+    if o.price ~= best.price then
+      notes[#notes + 1] = ("%s: the raiders' copies differ (price %d and %d), %d is used."):format(name, o.price, best.price, best.price)
+      break
+    elseif tiersOf(o.tiers) ~= tiersOf(best.tiers) then
+      notes[#notes + 1] = name .. ": the raiders' copies differ in their tiers."
+      break
+    end
+  end
+  if full and best.price ~= full then notes[#notes + 1] = ("%s: price %d in the copy, %d in your settings."):format(name, best.price, full) end
+  if tiersOf(best.tiers) ~= want then notes[#notes + 1] = name .. ": the tiers in the copy differ from your settings." end
+  return best, full, notes
+end
+
+local function build(c, open, full)
+  local v = fill(L.NewVote({ id = open.id, item = open.item, name = V.ItemName(open.item), price = open.price,
+    fixed = open.price ~= full and open.price or nil, tiers = open.tiers, secs = open.secs, ends = GetTime(), till = c.opened + open.secs,
+    asked = {}, addon = {}, night = today() }))
+  local recipe = V.Recipe(open.item)
+  if recipe then
+    local prof, need = V.Requirement(open.item)
+    v.recipe, v.profession, v.need_skill = recipe, prof or L.PROFESSIONS[recipe], need
+  end
+  v.kept, v.opened = true, c.opened
+  return v
 end
 
 local function bringBack() U.Try(M, "BringBack") end
 function M.BringBack()
   if not ready() then return C_Timer.After(5, bringBack) end
-  local list, names = back, {}
-  back = {}
+  local list, over = back, ended
+  back, ended = {}, {}  -- the awards are looked at only now: the others' records had time to come in
   table.sort(list, function(a, b) return a.opened < b.opened end)
-  for _, v in ipairs(list) do
-    if not awardedSince(v.item, v.opened) then  -- looked at only now: the others' records had time to come in
-      v.name = V.ItemName(v.item)
-      names[#names + 1] = v.name
-      M.votes[#M.votes + 1] = v
-      announce(v)
-      M.Filter(v)
+  for _, v in ipairs(M.votes) do
+    if v.awarded then used[v.awarded.id] = true end
+  end
+  for _, d in pairs(over) do
+    if d.who and not award(used, d.item, d.opened, d.who) then
+      say(("%s: not run again, the raiders say %s won it."):format(V.ItemName(d.item), d.who))
     end
   end
+  local names, more = {}, 0
+  for _, c in ipairs(list) do
+    if not db.finished[c.id] and not award(used, c.item, c.opened) then
+      if #names == MOST_BACK then
+        more = more + 1
+      else
+        local open, full, notes = choose(c)
+        local v = build(c, open, full)
+        for _, note in ipairs(notes) do say(note) end
+        names[#names + 1] = v.name
+        M.votes[#M.votes + 1] = v
+        announce(v)
+        M.Filter(v)
+      end
+    end
+  end
+  if more > 0 then say(("%d more votes were held and are not run again: %d at once is the most."):format(more, MOST_BACK)) end
   if #names == 0 then return end
   local one, words = #names == 1, table.concat(names, ", ")
   say(("%d %s back after the crash: %s. %s again for a moment."):format(#names, one and "vote is" or "votes are", words,
@@ -370,26 +442,31 @@ function M.BringBack()
   M.Paint()
 end
 
--- "B": a raider's addon holds a vote of mine, seen `age` seconds ago
+local function inTime(age) return asked and GetTime() - asked <= WAIT and V.Officer(V.Me()) and age <= KEEP end
+local function gather()  -- the answers come in one by one
+  if not next(ended) and #back == 0 then C_Timer.After(GATHER, bringBack) end
+end
+
+-- "B": a raider's addon holds a running vote of mine, seen `age` seconds ago
 function M.Back(open, age)
-  if not asked or GetTime() - asked > WAIT or not V.Officer(V.Me()) or age > KEEP then return end
-  if find(open.id) or db.finished[open.id] then return end
-  for _, v in ipairs(back) do
-    if v.id == open.id then return end
+  if not inTime(age) or find(open.id) or db.finished[open.id] then return end
+  for _, c in ipairs(back) do
+    if c.id == open.id then
+      c.copies[#c.copies + 1] = open
+      return
+    end
   end
-  local set, recipe = V.Settings(), V.Recipe(open.item)
-  local full = recipe and set.recipe.gp or not recipe and L.Price(set, open.item, V.EquipLoc(open.item)) or nil
-  local opened = V.Now() - age
-  local v = fill(L.NewVote({ id = open.id, item = open.item, name = V.ItemName(open.item), price = open.price,  -- asking the name loads it
-    fixed = open.price ~= full and open.price or nil, tiers = open.tiers, secs = open.secs, ends = GetTime(), till = opened + open.secs,
-    asked = {}, addon = {}, night = today() }))
-  if recipe then
-    local prof, need = V.Requirement(open.item)
-    v.recipe, v.profession, v.need_skill = recipe, prof or L.PROFESSIONS[recipe], need
-  end
-  v.kept, v.opened = true, opened
-  if #back == 0 then C_Timer.After(GATHER, bringBack) end
-  back[#back + 1] = v
+  gather()
+  V.ItemName(open.item)  -- asking the name loads it
+  back[#back + 1] = { id = open.id, item = open.item, opened = V.Now() - age, copies = { open } }
+end
+
+-- "D": a raider's addon holds a vote of mine that is over: a winner, gone to the disenchanter or the bank, or taken back
+function M.Done(id, item, who, age)
+  if not inTime(age) or find(id) or ended[id] then return end
+  gather()
+  db.finished[id] = V.Now()
+  ended[id] = { item = item, who = who, opened = V.Now() - age - 2 }  -- `age` is rounded down, clocks differ by a moment
 end
 
 function M.Loaded(shared, store)
@@ -1101,7 +1178,10 @@ local function rows() return V.hand and V.hand.Rows and V.hand.Rows() or {} end
 -- an item that is finished with without an award: to the disenchanter or the bank, up again, or given without the vote
 function M.Settle(id, why)
   local v = find(id)
-  if v and not v.awarded then v.settled = why end
+  if v and not v.awarded then
+    v.settled = why
+    V.Send(VOTE, "X " .. v.id, "RAID")  -- so that no raider sends it back after a crash
+  end
   M.Paint()
 end
 
@@ -1117,7 +1197,10 @@ function M.TakeOff(x)
     local lacks, pugs = V.Without()
     if not v.quiet and #lacks + #pugs > 0 then V.Say("Loot: " .. v.name .. " - vote taken back.") end
   end
-  if v then v.settled = "off" end
+  if v then
+    v.settled = "off"
+    V.Send(VOTE, "X " .. v.id, "RAID")
+  end
   if x.row then V.hand.TakeOff(x.row.id) end
   M.Paint()
 end
@@ -1282,7 +1365,10 @@ local function putUp(x, all)
   local old = x.vote
   if not M.Put(x.link or "item:" .. x.item, price, x.name, secs, true) then return end
   local v = M.votes[#M.votes]
-  if old then old.settled = "again" end
+  if old then
+    old.settled = "again"
+    V.Send(VOTE, "X " .. old.id, "RAID")
+  end
   if x.row then x.row.vote = v.id end
   if x.loose then
     for i, l in ipairs(loose) do

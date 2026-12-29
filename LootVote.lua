@@ -1601,7 +1601,7 @@ function V.Opened(vote, from, sender)
   local old = find(vote.id, from)
   if old and old.winner then return end
   if old then
-    old.closed, old.rows, old.secs, old.went = nil, nil, vote.secs, nil
+    old.closed, old.rows, old.secs, old.went, old.dropped = nil, nil, vote.secs, nil, nil
     shut[old], old.again = nil, nil
     vote = old
   else
@@ -1734,20 +1734,28 @@ local function miss(id, from)
   V.Send(VOTE, "M " .. id, "WHISPER", from)
 end
 
-local sentBack = {}  -- votes another raider has already sent back to their loot master
+local sentBack = {}  -- sentBack[loot master]: what another raider has already sent back to them
 
 -- "L <seconds>": a loot master asks which votes of theirs this player still holds, their game may have crashed. Not all of the raid
--- answers at once, and what one has sent the others leave out
+-- answers at once, and what one has sent the others leave out: a copy that says something else still goes.
+-- "B <age> <loot master>;<O ...>": the vote runs. "D <age> <loot master>;<id> <item> <winner or ->": it is over, never again
+local function copy(vote)  -- what a copy says, without the time that was left
+  return L.OpenMessage({ id = vote.id, item = vote.item, secs = 0, price = vote.price, tiers = vote.tiers })
+end
+
 local function holding(asker, far)
-  for _, vote in ipairs(V.votes) do
-    if vote.from == asker then sentBack[vote.id] = nil end
-  end
-  C_Timer.After(0.5 + math.random() * 2.5, function()
+  sentBack[asker] = {}
+  C_Timer.After(0.5 + math.random() * 4.5, function()
     if V.testing then return end
     for _, vote in ipairs(V.votes) do
       local age = V.Now() - (vote.at or vote.till - vote.secs)
-      if vote.from == asker and not vote.winner and not vote.went and not sentBack[vote.id] and age <= far then
-        V.Send(VOTE, ("B %d %s"):format(math.max(0, age), L.OpenMessage(vote)), "RAID", nil, "B" .. vote.id)
+      if vote.from == asker and age <= far then
+        local over = vote.winner or vote.went or vote.dropped
+        local what = over and "D" .. vote.id or copy(vote)
+        if not sentBack[asker][what] then
+          local body = over and ("%s %d %s"):format(vote.id, vote.item, vote.winner and vote.winner.name or "-") or L.OpenMessage(vote)
+          V.Send(VOTE, ("%s %d %s;%s"):format(over and "D" or "B", math.max(0, age), asker, body), "RAID", nil, "B" .. vote.id)
+        end
       end
     end
   end)
@@ -1772,13 +1780,26 @@ local function voteMessage(text, channel, sender)
     if channel == "RAID" and V.Officer(from) then holding(from, tonumber(far)) end
     return
   end
-  local age, held_ = text:match("^B (%d+) (.+)$")
+  local age, master, body = text:match("^B (%d+) ([^;]+);(.+)$")
   if age then
-    local held = channel == "RAID" and L.ReadOpen(held_)
+    local held = channel == "RAID" and L.ReadOpen(body)
     if held then
-      sentBack[held.id] = true
-      U.Try(V.master, "Back", held, tonumber(age))
+      if sentBack[master] then sentBack[master][copy(held)] = true end
+      if master == me then U.Try(V.master, "Back", held, tonumber(age)) end
     end
+    return
+  end
+  local past, whose, over, item, winner = text:match("^D (%d+) ([^;]+);(%S+) (%d+) (.+)$")
+  if past then
+    if channel ~= "RAID" then return end
+    if sentBack[whose] then sentBack[whose]["D" .. over] = true end
+    if whose == me then U.Try(V.master, "Done", over, tonumber(item), winner ~= "-" and winner or nil, tonumber(past)) end
+    return
+  end
+  local off = text:match("^X (%S+)$")  -- the loot master took the vote off the list, or put the item up anew
+  if off then
+    local vote = channel == "RAID" and find(off, from)
+    if vote then vote.dropped = true end
     return
   end
   local id, tier = text:match("^A (%S+) ([%w_]+)$")
