@@ -764,10 +764,15 @@ function L.ReadPaste(text)
       set.rules[#set.rules + 1], ok = { dir = f[2], who = who, what = f[4], value = f[5] }, true
     elseif kind == "de" and #f == 2 then
       for name in f[2]:gmatch("[^,]+") do set.de[#set.de + 1], ok = name, true end
-    elseif kind == "lead" and #f == 4 and tonumber(f[2]) and f[3] ~= "" then  -- time;guild;names, "-": nobody is marked
-      set.leads, set.leadAt, set.leadGuild, ok = set.leads or {}, tonumber(f[2]), f[3], true
-      for name in f[4]:gmatch("[^,]+") do
-        if name ~= "-" then set.leads[name] = true end
+    elseif kind == "lead" and (#f == 3 or #f == 4) then
+      -- time;guild;names, or the site's guild;names, whose time is the first line's. "-": nobody is marked
+      local at, guild, names = tonumber(all[1]:match("^%s*SPL1;%d+;(%d+)")) or 0, f[2], f[3]
+      if #f == 4 then at, guild, names = tonumber(f[2]), f[3], f[4] end
+      if at and guild ~= "" then
+        set.leads, set.leadAt, set.leadGuild, ok = set.leads or {}, at, guild, true
+        for name in names:gmatch("[^,]+") do
+          if name ~= "-" then set.leads[name] = true end
+        end
       end
     end
     if not ok then bad = bad + 1 end
