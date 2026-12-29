@@ -835,7 +835,7 @@ function V.Window(name, key, strata, x, y, at, popup)
   return w
 end
 
-function V.Title(w, words) w.sub:SetText((V.testing and "Learn \194\183 " or "") .. words) end
+function V.Title(w, words) w.sub:SetText((V.testing and "Tutorial \194\183 " or "") .. words) end
 
 -- ---------------------------------------------------------------- the vote pop-up
 
@@ -1240,7 +1240,7 @@ function render()
   if unanswered > 0 then words[#words + 1] = unanswered .. " not answered" end
   local _, _, pr = L.Of(V.Standings(), V.Me(), V.Settings().base, V.Settings().alts)
   words[#words + 1] = V.Late() and "your priority: " .. V.Late() or ("your priority %.2f"):format(pr)
-  local room = POP - U.Width("Votes", T.title, true) - T.pad - 50 - (V.testing and U.Width("Learn \194\183 ", T.small) or 0)
+  local room = POP - U.Width("Votes", T.title, true) - T.pad - 50 - (V.testing and U.Width("Tutorial \194\183 ", T.small) or 0)
   while #words > 1 and U.Width(table.concat(words, " \194\183 "), T.small) > room do table.remove(words, 1) end  -- the priority stays
   V.Title(vw, U.Fit(table.concat(words, " \194\183 "), room, T.small))
   vw.foot:SetText(V.Locked() and "! Boss fight: votes are paused and go on after it." or "\195\151 hides this window. /sp vote brings it back.")

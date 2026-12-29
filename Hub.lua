@@ -1,4 +1,4 @@
--- The main window's bar of windows, its list of pages and the pages Tonight, Loot, Options and Addon.
+-- The main window's bar of windows, its list of pages and the pages Overview, Loot, Options and Tutorial.
 -- Recruit and Bosses stay in SlowPatrol.lua and Raid.lua. First part: no WoW calls, everything handed in. Second part: the window.
 -- Only what every raider may see: of a running vote nothing but the count, the time and your own answer, also for the loot master.
 local _, ns = ...
@@ -7,15 +7,19 @@ local T = U.T
 local H = {}  -- published as ns.Hub at the end, like ns.LootVote
 
 local DOT = " \194\183 "
+local BELOW = 48  -- where a part of Options begins: under the row of parts
 local NOTLOADED = "This part did not load. /sp check says what your game lacks."
 local GUILDONLY = "Loot and standings are for guild members"
 local RECENT = 12 * 3600
 
 -- ---------------------------------------------------------------- what is handed in, turned into lines
 
-local PAGES = { { "tonight", "Tonight" }, { "loot", "Loot" }, { "bosses", "Bosses", "lead" }, { "recruit", "Recruit", "lead" },
-  { "options", "Options" }, { "general", "General", sub = true }, { "votes", "Votes", sub = true }, { "job", "Your assignments", sub = true },
-  { "loottonight", "Loot tonight", "officer", sub = true }, { "learn", "Learn", sub = true }, { "addon", "Addon" } }
+local PAGES = { { "tonight", "Overview" }, { "loot", "Loot" }, { "bosses", "Bosses", "lead" }, { "recruit", "Recruit", "lead" },
+  { "learn", "Tutorial" }, { "options", "Options" } }
+-- the parts of Options: a row on its page, no line of their own in the list of pages
+local PARTS = { { "general", "General" }, { "votes", "Votes" }, { "job", "Your assignments" }, { "loottonight", "Loot tonight", "officer" } }
+local PART = {}
+for _, p in ipairs(PARTS) do PART[p[1]] = p[2] end
 local BAR = { { "votes", "Votes" }, { "won", "Your loot" }, { "me", "Your assignments" }, { "standings", "Standings" },
   { "raidbar", "Boss bar", "lead" }, { "loot", U.RAIDWIN, "officer" } }
 
@@ -23,12 +27,13 @@ local function forRole(list, role)
   local out = {}
   for _, x in ipairs(list) do
     if not x[3] or x[3] == "lead" and role.lead or x[3] == "officer" and role.officer then
-      out[#out + 1] = { key = x[1], label = x[2], sub = x.sub or false }
+      out[#out + 1] = { key = x[1], label = x[2] }
     end
   end
   return out
 end
 function H.Pages(role) return forRole(PAGES, role) end
+function H.Parts(role) return forRole(PARTS, role) end
 function H.Bar(role) return forRole(BAR, role) end
 
 local function tierWord(tiers, key)
@@ -276,6 +281,7 @@ local LEFT, HIGH = SIDE + 1, TALL - HEAD - NOTES  -- where a page starts, how hi
 local win, shell, chrome, sub, pasteButton, reason
 local frames, painters = {}, {}
 local nav, barButtons, role = {}, {}, {}
+local tabs, tabLine, tabButtons = nil, nil, {}  -- the row of parts on the page of Options
 local current, boxed, note, ticking
 local content, barNeed = WIDE - LEFT, 0  -- how wide a page is now
 local needed = content  -- what the pages asked for: never less again. Pages are built this wide; a wider window leaves room
@@ -990,11 +996,10 @@ local function words(list, value)
 end
 
 -- one page of options. list: {name, choices(), value(), set(value), line(value), why()}
-local function buildOptions(list, heading)
+local function buildOptions(list)
   local f = frame()
-  text(f, T.body, T.head, T.pad, 10, content - 2 * T.pad):SetText(heading)
   f.rows, f.list = {}, list
-  local y = 36
+  local y = BELOW
   for i, o in ipairs(list) do
     f.rows[i] = U.Option(f, o.name, T.pad, y, content - 2 * T.pad - U.OPTION, o.choices, function(v)
       o.set(v)
@@ -1034,19 +1039,25 @@ local function paintOptions(f)
   end
   for i, o in ipairs(f.list) do
     local value = o.value()
-    f.rows[i]:Set(words(o.choices(), value) or tostring(value), o.line(value))
+    f.rows[i]:Set(words(o.choices(), value) or o.named_ and o.named_(value) or tostring(value), o.line(value))
     f.rows[i]:Able(o.why and o.why() or nil)
     if f.rows[i].field then f.rows[i].field:Paint() end
   end
 end
 
-local function pageName(p) return p.sub and "Options" .. DOT .. p.label or p.label end
+local function pageName(key)
+  if PART[key] then return "Options" .. DOT .. PART[key] end
+  for _, p in ipairs(PAGES) do
+    if p[1] == key then return p[2] end
+  end
+  return ""
+end
 
 local function general()
   local function opens()
-    local out = { { "Tonight", "tonight" }, { "Where you left off", "last" } }
+    local out = { { "Overview", "tonight" }, { "Where you left off", "last" } }
     for _, p in ipairs(H.Pages(role)) do
-      if p.key ~= "tonight" and p.key ~= "options" then out[#out + 1] = { pageName(p), p.key } end
+      if p.key ~= "tonight" then out[#out + 1] = { p.label, p.key } end
     end
     return out
   end
@@ -1064,7 +1075,7 @@ local function general()
     return out
   end
   local list = {
-    { name = "This window opens on", choices = opens, value = function() return db().open or "tonight" end,
+    { name = "This window opens on", choices = opens, value = function() return db().open or "tonight" end, named_ = pageName,  -- a saved part of Options
       set = function(v) db().open = v ~= "tonight" and v or nil end,
       line = function() return "Or: the page that was open when you last closed it, or a page by name." end },
     { name = "Size", choices = sizes, value = function() return math.floor((SlowPatrolDB.scale or 1) * 10 + 0.5) / 10 end,
@@ -1083,8 +1094,8 @@ local function general()
     end, value = function() return try(Raid, "Height") end, set = function(v) try(Raid, "Height", v) end,
       line = function() return "Or drag the lower edge of the Boss bar. The notes scroll in what is left." end }
   end
-  local f = buildOptions(list, "General")
-  firstSizes(f, 36 + 44 * #list)
+  local f = buildOptions(list)
+  firstSizes(f, BELOW + 44 * #list)
   return f
 end
 
@@ -1120,7 +1131,7 @@ local function voteOptions()
       end,
       why = function() return not V and NOTLOADED or nil end })
   end
-  return buildOptions(list, "Votes")
+  return buildOptions(list)
 end
 
 local function jobOptions()
@@ -1133,18 +1144,17 @@ local function jobOptions()
       end,
       line = function(v) return "Other choice: " .. (v and "show it when a boss is posted." or "keep it hidden.") end,
       why = function() return not Raid and NOTLOADED or nil end },
-  }, "Your assignments")
+  })
 end
 
 local function buildLootTonight()
   local f = frame()
-  text(f, T.body, T.head, T.pad, 10, 110):SetText("Loot tonight")
   if not Pick then
-    text(f, T.body, T.why, T.pad, 36, content - 2 * T.pad):SetText(NOTLOADED)
+    text(f, T.body, T.why, T.pad, BELOW, content - 2 * T.pad):SetText(NOTLOADED)
     return f
   end
-  text(f, T.small, T.why, T.pad + 120, 12, content - 2 * T.pad - 120):SetText(Pick.RESET)
-  f.form = try(Pick, "Form", f, T.pad, 36, content - 2 * T.pad - U.OPTION)
+  text(f, T.small, T.why, T.pad, BELOW, content - 2 * T.pad):SetText(Pick.RESET)
+  f.form = try(Pick, "Form", f, T.pad, BELOW + 20, content - 2 * T.pad - U.OPTION)
   if f.form then text(f, T.small, T.why, T.pad, f.form.y + 2, content - 2 * T.pad, true):SetText(Pick.FOOT) end
   return f
 end
@@ -1161,7 +1171,7 @@ end
 local function buildLearn()
   local f = frame()
   local room = content - 2 * T.pad
-  text(f, T.body, T.head, T.pad, 10, 200):SetText("Learn")
+  text(f, T.body, T.head, T.pad, 10, 200):SetText("Tutorial")
   f.all = U.Button(f, "Start the tour", function() try(Test, "Start", "all") end)
   f.all:SetPoint("TOPRIGHT", -T.pad, -8)
   f.news = U.Button(f, "What's new", function() try(Test, "Start", "new") end)
@@ -1235,62 +1245,11 @@ local function paintLearn(f)
   end
 end
 
--- ---------------------------------------------------------------- Addon
-
-local function buildAddon()
-  local f = frame()
-  local room = content - 2 * T.pad
-  local function head(words_, y) text(f, T.body, T.head, T.pad, y, 200):SetText(words_) end
-  head("Your game", 10)
-  f.checkScroll, f.checkList = scroller(f, T.pad, 32, room - 200, 66)
-  f.check = text(f.checkList, T.small, T.why, 0, 0, room - 222, true)
-  f.again = U.Button(f, "Check again", function() H.Paint() end)
-  f.again:SetPoint("TOPRIGHT", -T.pad, -32)
-  head("Learn", 110)
-  text(f, T.small, T.why, T.pad, 132, room - 200, true):SetText("A tour of the buttons with invented people, on your own screen only.")
-  f.learn = U.Button(f, "Open", function() H.Go("learn") end)
-  f.learn:SetPoint("TOPRIGHT", -T.pad, -130)
-  local heading = text(f, T.body, T.head, T.pad, 170, 200)
-  heading:SetText("Text from the website")
-  local why = text(f, T.small, T.why, T.pad, 192, room - 220, true)
-  why:SetText("Groups, prices and points, gear answers: copy on the website, paste here.")
-  f.paste = U.Button(f, "Paste from the website", function() shell.paste() end)
-  f.paste:SetPoint("TOPRIGHT", -T.pad, -190)
-  f.pasting = { heading, why, f.paste }
-  f.whoHead = text(f, T.body, T.head, T.pad, 232, 200)
-  f.whoHead:SetText("In the raid")
-  f.whoScroll, f.whoList = scroller(f, T.pad, 256, room - 200, HIGH - 264)
-  f.who = text(f.whoList, T.small, T.why, 0, 0, room - 222, true)
-  f.ask = U.Button(f, "Ask again", function()
-    try(V, "AskWho")
-    H.Paint()
-  end)
-  f.ask:SetPoint("TOPRIGHT", -T.pad, -256)
-  function f.stretch() f.whoScroll:SetHeight(HIGH - 264) end
-  return f
-end
-
-local function paintAddon(f)
-  local lines = V and try(V, "CheckLines")
-  f.check:SetText(lines and table.concat(lines, "\n") or NOTLOADED)
-  f.checkList:SetHeight(math.max(1, math.ceil(f.check:GetStringHeight() or 0)))
-  local officer = role.officer
-  for _, x in ipairs(f.pasting) do show(x, not role.listed or role.lead or officer) end  -- as the button at the top
-  for _, x in ipairs({ f.whoHead, f.whoScroll, f.ask }) do show(x, officer) end
-  if officer then
-    local asking = try(V, "Asking")
-    f.who:SetText(asking and "Asking, 5 seconds." or V.who and table.concat(V.who, "\n") or "Not asked yet.")
-    f.whoList:SetHeight(math.max(1, math.ceil(f.who:GetStringHeight() or 0)))
-    U.Able(f.ask, not V.InRaid() and "you are not in a raid group" or try(V, "Locked") and V.LOCK
-      or V.Lacks("put") or asking and "Still asking" or nil)
-  end
-end
-
 -- ---------------------------------------------------------------- pages
 
 local BUILD = { tonight = buildTonight, loot = buildLoot, general = general, votes = voteOptions, job = jobOptions,
-  loottonight = buildLootTonight, learn = buildLearn, addon = buildAddon }
-painters = { tonight = paintTonight, loot = paintLoot, general = paintOptions, votes = paintOptions, job = paintOptions, addon = paintAddon,
+  loottonight = buildLootTonight, learn = buildLearn }
+painters = { tonight = paintTonight, loot = paintLoot, general = paintOptions, votes = paintOptions, job = paintOptions,
   learn = paintLearn,
   loottonight = function(f) if f.form then f.form:paint() end end }
 
@@ -1305,8 +1264,6 @@ local function greys()
     for _, b in ipairs(shell.buttons()) do add(b) end
   elseif current == "loot" and f and f.acts then
     for _, b in ipairs(f.acts) do add(b) end
-  elseif current == "addon" and f then
-    add(f.ask)
   elseif current == "learn" and f then
     add(f.all)
     add(f.news)
@@ -1335,24 +1292,30 @@ local function paintReason()
     end
     for _, line in ipairs(H.Reasons(greys())) do parts[#parts + 1] = line end
   end
-  if (current == "bosses" or current == "loot" or current == "addon") and V and try(V, "Locked") then parts[#parts + 1] = "! " .. V.LOCK end
-  calm = calm or V and V.testing and "Learning: invented people, nothing is sent or kept." or nil
+  if (current == "bosses" or current == "loot") and V and try(V, "Locked") then parts[#parts + 1] = "! " .. V.LOCK end
+  calm = calm or V and V.testing and "Tutorial: invented people, nothing is sent or kept." or nil
   local words_ = #parts > 0 and table.concat(parts, #parts > 2 and "  " or "\n") or calm or ""
   reason:SetText(words_)
   U.Ink(reason, words_:find("!") and T.amber or T.label)
 end
 
 local function paintTitle()
-  local name = ""
-  for _, p in ipairs(H.Pages({ lead = true, officer = true })) do
-    if p.key == current then name = pageName(p) end
-  end
-  sub:SetText(boxed or (V and V.testing and "Learn" .. DOT or "") .. name)
+  sub:SetText(boxed or (V and V.testing and "Tutorial" .. DOT or "") .. pageName(current))
 end
 
 local function paintNav()
   for key, b in pairs(nav) do
-    if b:IsShown() then U.Able(b, nil, key == current) end
+    if b:IsShown() then U.Able(b, nil, key == current or key == "options" and PART[current] ~= nil) end
+  end
+  -- the row of parts, on the page of Options alone
+  show(tabs, not boxed and PART[current] ~= nil)
+  for key, b in pairs(tabButtons) do
+    if b.listed then U.Able(b, nil, key == current) end
+    if key == current then
+      tabLine:ClearAllPoints()
+      tabLine:SetPoint("TOPLEFT", b, "BOTTOMLEFT", 0, -2)
+      tabLine:SetSize(b.need, 2)
+    end
   end
 end
 
@@ -1433,13 +1396,22 @@ function H.Note(words_)
 end
 
 -- force: also to a page that is not in this player's list (a command that asks for it)
+local function listed(key)
+  local b = PART[key] and tabButtons[key] or nav[key]
+  if PART[key] then return b and b.listed or false end
+  return b and b:IsShown() and true or false
+end
+
 function H.Go(key, force)
-  if key == "options" then key = "general" end
-  local listed = key and nav[key] and nav[key]:IsShown()
-  if not (listed or force and key) then key = current or "tonight" end
+  if key == "options" then key = PART[db().part] and db().part or "general" end
+  if not (listed(key) or force and key) then key = current or "tonight" end
   if role.listed and not role.lead and (key == "bosses" or key == "recruit") then key = "tonight" end  -- not by a command either
+  if not (BUILD[key] or key == "recruit" or key == "bosses") then key = "tonight" end  -- a page that is gone
   current, boxed, note = key, nil, nil
-  if not (V and V.testing) then db().last = key end
+  if not (V and V.testing) then
+    db().last = key
+    if PART[key] then db().part = key end
+  end
   U.Unchoose()
   hideAll()
   if key == "recruit" or key == "bosses" then
@@ -1471,7 +1443,7 @@ local function lay()
       b = flat(chrome, p.label, function(self) H.Go(self.key) end)
       b.key = p.key
       b.label:ClearAllPoints()
-      b.label:SetPoint("LEFT", p.sub and 26 or 10, 0)
+      b.label:SetPoint("LEFT", 10, 0)
       nav[p.key] = b
     end
     b:SetSize(SIDE - 4, 28)
@@ -1481,6 +1453,24 @@ local function lay()
     b:Show()
   end
   if role.lead or role.officer then pasteButton:Show() else pasteButton:Hide() end
+  local x = T.pad
+  for _, b in pairs(tabButtons) do
+    b.listed = false
+    b:Hide()
+  end
+  for _, p in ipairs(H.Parts(role)) do
+    local b = tabButtons[p.key]
+    if not b then
+      b = U.Button(tabs, p.label, function(self) H.Go(self.key) end)
+      b.key = p.key
+      tabButtons[p.key] = b
+    end
+    b.listed = true
+    b:ClearAllPoints()
+    b:SetPoint("TOPLEFT", win, "TOPLEFT", LEFT + x, -HEAD - 8)
+    x = x + b.need + T.gap
+    b:Show()
+  end
   -- a page whose options depend on who you are is made again
   local who = tostring(role.officer) .. tostring(role.lead) .. tostring(role.listed)
   if frames.general and frames.general.who ~= who then
@@ -1500,7 +1490,7 @@ function H.Open(page)
   if not want then
     local o = db().open
     want = o == "last" and db().last or o or "tonight"
-    if not (nav[want] and nav[want]:IsShown()) then want = "tonight" end
+    if not (listed(want) or want == "options") then want = "tonight" end
   end
   current = nil
   H.Go(want, page ~= nil)
@@ -1539,11 +1529,12 @@ function H.Part(what)
   end
   if what == "bar" then return shownOf(barButtons, H.Bar(role)) end
   if what == "pages" then return shownOf(nav, H.Pages(role)) end
+  if what == "parts" then return shownOf(tabButtons, H.Parts(role)) end
   if what == "paste" then return { pasteButton }, win end
   if what == "grip" then return { win.sizer }, win end
   local kind, key = what:match("^(%a+):(%a+)$")
   if kind == "bar" then return shownOf(barButtons, { { key = key } }) end
-  if kind == "nav" then return shownOf(nav, { { key = key } }) end
+  if kind == "nav" then return shownOf(PART[key] and tabButtons or nav, { { key = key } }) end
   local out = {}
   if what == "facts" and current == "tonight" then
     for _, fact in ipairs(frames.tonight.facts) do
@@ -1573,6 +1564,10 @@ function H.Build(window, parts)
   sub = U.Text(chrome, T.body, T.label)
   sub:SetPoint("TOPLEFT", win, "TOPLEFT", T.pad + U.LOGO_ROOM + U.Width("SlowPatrol", T.title, true) + 12, -13)
   sub:SetSize(300, 17)
+  tabs = CreateFrame("Frame", nil, chrome)
+  tabs:SetAllPoints()
+  tabs:Hide()
+  tabLine = U.Solid(tabs, T.accent, "OVERLAY")
   pasteButton = U.Button(chrome, "Paste from the website", function() shell.paste() end)
   pasteButton:SetPoint("TOPRIGHT", win, "TOPRIGHT", -40, -8)
   local label = U.Text(chrome, T.small, T.label)

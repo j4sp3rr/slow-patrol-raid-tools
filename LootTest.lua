@@ -1,4 +1,4 @@
--- The tour, "Learn": a pretend evening on your own screen. The windows and the logic are the real ones; the people,
+-- The tour, on the page "Tutorial": a pretend evening on your own screen. The windows and the logic are the real ones; the people,
 -- the items and the record are not. It never goes on by itself: a callout says what to look at, a ring marks the button, each step waits for Next.
 -- While it runs nothing is sent (LootVote.lua: V.testing) and the real record is only touched by what really comes in from others (X.Real).
 local _, ns = ...
@@ -19,7 +19,7 @@ local ANSWERS = { { 2, "Thornbark", "bis" }, { 3, "Pippa Quill", "bis" }, { 4, "
 local ROLLS = { Thornbark = 71, ["Pippa Quill"] = 38, Brisket = 55, Vexa = 91, Mirelle = 22, Dunmoor = 64, Kettlebell = 12 }
 local SECS, IDLE, LATER, TRIES = 3600, 900, 10, 3  -- a pretend vote does not run out while you look; TRIES: how often the question is closed unanswered
 local WIDE, GAP, OUT, ASK = 320, 12, 5, 380  -- the callout, its distance to the window, how far the ring stands out, the question
-local MORE = "Options, Learn goes on where you were."
+local MORE = "The page Tutorial goes on where you were."
 
 local run, real, fake, pretend, wasOpen, mainWas, boardWas = 0, nil, nil, nil, false, false, false
 local bar, at, done, touched, v, note  -- the callout, the step in the chapter, whether its task was done, the last click, the step's vote
@@ -283,8 +283,14 @@ local PLACES = {
   main = { there = mainShown, words = "Click the turtle (minimap or button bar), or type /sp.", always = true,  -- a way also without a ring
     ring = theTurtle, go = function() page() end },
 }
-for key, label in pairs({ tonight = "Tonight", loot = "Loot", bosses = "Bosses", recruit = "Recruit", votes = "Votes", loottonight = "Loot tonight" }) do
+for key, label in pairs({ tonight = "Overview", loot = "Loot", bosses = "Bosses", recruit = "Recruit", options = "Options" }) do
   PLACES[key] = { via = "main", words = "Click **" .. label .. "** in the list of pages.", ring = hub("nav:" .. key), go = on(key),
+    there = function() return mainShown() and U.Try(V.hub, "Page") == key end }
+end
+local PARTPAGES = { general = "General", votes = "Votes", job = "Your assignments", loottonight = "Loot tonight" }
+PLACES.options.there = function() return mainShown() and PARTPAGES[U.Try(V.hub, "Page")] ~= nil end
+for _, key in ipairs({ "votes", "loottonight" }) do
+  PLACES[key] = { via = "options", words = "Click **" .. PARTPAGES[key] .. "** in the row at the top of Options.", ring = hub("nav:" .. key), go = on(key),
     there = function() return mainShown() and U.Try(V.hub, "Page") == key end }
 end
 local function onBar(key, button, label, there, go)
@@ -338,7 +344,7 @@ local CHAPTERS = {
       end,
       at = "main", show = examples, point = hub("bar") },
     { new = 9, words = "Drag the corner to make a window larger.", at = "main", point = hub("grip") },
-    { words = "The pages. Tonight is the evening so far, Loot the votes and what you won, Options your settings. Click **Loot** now.",
+    { words = "The pages. Overview is the evening so far, Loot the votes and what you won, Options your settings. Click **Loot** now.",
       small = "The line at the bottom of a page says why a button is grey.", at = "main", point = hub("pages"),
       done = function() return U.Try(V.hub, "Page") == "loot" end, skip = on("loot") },
   } },
@@ -347,7 +353,7 @@ local CHAPTERS = {
       small = "On a raid night the window comes by itself when a boss is posted, lights up and makes a sound when it changes, and lights up at a ready check. Closed with its cross, it comes back then. With the Boss bar open, your assignment is in the bar and follows the boss it is on.",
       at = "main", show = examples, point = hub("bar:me"),
       done = function() return U.Try(R(), "Part", "own") and true end, skip = function() U.Try(R(), "PretendShown") end },
-    { new = 5, words = "Tonight has the same words, and the evening so far: bosses, loot and the EP you earned. Nothing here needs a click.",
+    { new = 5, words = "Overview has the same words, and the evening so far: bosses, loot and the EP you earned. Nothing here needs a click.",
       small = "After the raid the last night stays here until the next one starts.",
       at = "tonight", point = hub("facts") },
     { new = 5, words = "The raid leader asks the tanks for the order. Click a place, choose who takes it, then **Send my order**. **Fine as it is** agrees.",
@@ -961,14 +967,14 @@ end
 local function chapterEnd()
   if at < #queue[qi].steps then return nil end
   local after = queue[qi + 1]
-  return after and "Last step of this chapter. Next goes on with " .. after.name .. "." or "That was the tour. You find it again in Options, Learn."
+  return after and "Last step of this chapter. Next goes on with " .. after.name .. "." or "That was the tour. You find it again on the page Tutorial."
 end
 
 local function bold(words) return (words:gsub("%*%*(.-)%*%*", "|cffffffff%1|r")) end
 
 local function paintBar(lost)
   local s, chapter, way = step(), queue[qi], not done and missing(step().at) or nil
-  bar.title:SetText(("%s \194\183 %s \194\183 %d of %d"):format(chapter.news and "New" or "Learn", chapter.name, at, #chapter.steps))
+  bar.title:SetText(("%s \194\183 %s \194\183 %d of %d"):format(chapter.news and "New" or "Tutorial", chapter.name, at, #chapter.steps))
   local y = 11 + math.ceil(bar.title:GetStringHeight() or 0) + 9
   local function put(text, words)
     if not words then return text:Hide() end
@@ -1089,7 +1095,7 @@ local function repaint()
 end
 
 -- typed: said so when there is none; why: what ended it; other: something real did, so it says where to go on.
--- What stood open before comes back only when the player ended it with End, /sp learn off or the last Next: never over a pull or a real vote
+-- What stood open before comes back only when the player ended it with End, /sp tutorial off or the last Next: never over a pull or a real vote
 function X.Stop(typed, why, other)
   if not V.testing then
     if typed then say("no tour is running.") end
@@ -1312,7 +1318,7 @@ function X.Hold()
 end
 
 function X.Start(what)
-  if V.testing and not what then return say("the tour is already running. /sp learn off ends it.") end
+  if V.testing and not what then return say("the tour is already running. /sp tutorial off ends it.") end
   local why = X.Why()
   if why then return say(why) end
   if not V.Me() then return end
@@ -1324,7 +1330,7 @@ function X.Start(what)
   if fresh then
     real, wasOpen = SlowPatrolDB.loot, M.Shown()
     mainWas, boardWas = U.Try(ns.Main, "Shown"), V.StandingsShown()
-    say("a pretend evening on your screen only. Nothing is sent and nothing is kept. Next goes on, /sp learn off ends it.")
+    say("a pretend evening on your screen only. Nothing is sent and nothing is kept. Next goes on, /sp tutorial off ends it.")
   end
   X.role, queue, qi = role, chapters, 1
   if fresh then
@@ -1367,7 +1373,7 @@ local function answer(kind)
   l.asked[kind], l.asked.basics = true, true
 end
 
--- Options, Learn: once more at the next login, or not again
+-- the page Tutorial: once more at the next login, or not again
 function X.Offer(again)
   if again then
     local l = learn()
@@ -1379,7 +1385,7 @@ end
 
 local function skip(kind)
   answer(kind)
-  say("the tour is in Options, Learn.")
+  say("the tour is on the page Tutorial.")
 end
 
 -- per chapter and number: how often the question about it was closed unanswered ("closed") or answered with Show me ("shown")
@@ -1407,7 +1413,7 @@ local function skipNews(chapters)
   local l = learn()
   l.skipped = l.skipped or {}
   for _, c in ipairs(chapters) do l.skipped[c.key] = c.v end
-  say("what is new is in Options, Learn.")
+  say("what is new is on the page Tutorial.")
 end
 
 local function build()
@@ -1484,7 +1490,7 @@ function finale()
   if not ask then build() end
   ask.kind, ask.news, answered = "end", nil, true
   ask.title:SetText("All done")
-  lay("You find the tour again in Options, Learn.", "", ask.closing)
+  lay("You find the tour again on the page Tutorial.", "", ask.closing)
 end
 
 local function question(kind, chapters)
@@ -1497,11 +1503,11 @@ local function question(kind, chapters)
     local names, n = {}, 0
     for i, c in ipairs(chapters) do names[i], n = c.name, n + #c.steps end
     body = (("What's new: %s changed since your tour. %d %s what is new."):format(table.concat(names, ", "), n, n == 1 and "step shows you" or "steps show you"))
-    small = ("The people in it are invented. Nothing is sent and nothing is kept. You find it later in Options, Learn.")
+    small = ("The people in it are invented. Nothing is sent and nothing is kept. You find it later on the page Tutorial.")
   else
     body = (officer and "Take a tour of this addon. The basics show every raider's buttons in 12 steps. The loot master's tour is a pretend evening in 16 steps: raid night, a vote, award, hand out, undo, a pug, the end."
       or "Take a tour of this addon: 12 short steps show you your assignments, voting, your loot and your points.")
-    small = ("The people in it are invented. Nothing is sent and nothing is kept. You find " .. (officer and "both" or "it") .. " later in Options, Learn.")
+    small = ("The people in it are invented. Nothing is sent and nothing is kept. You find " .. (officer and "both" or "it") .. " later on the page Tutorial.")
   end
   lay(body, small, news and ask.changed or officer and ask.two or ask.one)
 end
@@ -1522,7 +1528,7 @@ local function offer()
   question(kind, news)
 end
 
--- /sp learn example: the question about changes as somebody who had the tour before Recruit gets it, for the test list. Nothing is kept
+-- /sp tutorial example: the question about changes as somebody who had the tour before Recruit gets it, for the test list. Nothing is kept
 function X.Example()
   local c, steps = BY.lead, {}
   for _, s in ipairs(c.steps) do

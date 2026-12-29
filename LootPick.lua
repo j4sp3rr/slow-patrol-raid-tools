@@ -682,7 +682,7 @@ end
 
 local function warnings()
   local out, s = {}, state()
-  if V.testing then return { "Learning: nothing is picked up." } end
+  if V.testing then return { "Tutorial: nothing is picked up." } end
   local method, who = looting()
   if V.InRaid() and not method then out[#out + 1] = "Loot method cannot be read: nothing is picked up by itself." end
   if method == "other" then out[#out + 1] = "Master loot is off: the game rolls the loot itself." end

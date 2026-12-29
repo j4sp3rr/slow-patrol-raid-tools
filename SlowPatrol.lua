@@ -1623,6 +1623,7 @@ SlashCmdList.SLOWPATROL = function(text)
   if Hand and word == "hand" then return U.Try(Hand, "Toggle") end
   if Hand and word == "won" then return U.Try(Hand, "Won") end
   if Pick and word == "pick" then return U.Try(Pick, "Toggle") end
+  word = word and word:gsub("^tutorial%f[%A]", "learn")  -- the page's command; "/sp learn" still works
   if Test and (word == "test" or word == "test off" or word == "learn off") then
     if word == "test" then return U.Try(Test, "Start") end
     return U.Try(Test, "Stop", true)

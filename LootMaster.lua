@@ -2194,11 +2194,11 @@ local function paintTitle(list, strip_)
   win.sub:ClearAllPoints()
   win.sub:SetPoint("TOPLEFT", x, -13)
   local room = WIDE - x - 40 - (strip_ and win.show.need + T.gap or 0)
-  local says = (V.testing and "Learn \194\183 " or "") .. table.concat(words, " \194\183 ")
+  local says = (V.testing and "Tutorial \194\183 " or "") .. table.concat(words, " \194\183 ")
   win.sub:SetWidth(room)
   while #words > 1 and U.Width(says, T.small) > room do
     words[#words] = nil
-    says = (V.testing and "Learn \194\183 " or "") .. table.concat(words, " \194\183 ")
+    says = (V.testing and "Tutorial \194\183 " or "") .. table.concat(words, " \194\183 ")
   end
   win.sub:SetText(says)
 end

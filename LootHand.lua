@@ -727,7 +727,7 @@ local function refusal()
     if not awarded(find(p.row), who) then return "Not an award: press Trade yourself." end
   end
   if V.pick and not U.Try(V.pick, "Accepts") then return "Accepting by itself is off: press Trade." end
-  if V.testing then return "Learning: nothing is accepted." end
+  if V.testing then return "Tutorial: nothing is accepted." end
   if not (V.pick and U.Try(V.pick, "Master")) then return "You are not the loot master: press Trade." end
   if V.Locked() then return "! Boss fight: press Trade yourself." end
   if noAccept or not fn("AcceptTrade") then return "The game does not let the addon accept: press Trade yourself." end

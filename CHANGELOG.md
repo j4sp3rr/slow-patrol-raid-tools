@@ -1,5 +1,10 @@
 # 1.1.2
 
+**A calmer menu**
+- The pages are Overview (was Tonight), Loot, Bosses, Recruit, Tutorial (was Learn; `/sp tutorial`) and Options
+- Options is one page, its parts in a row at the top
+- The page Addon is gone: `/sp check` says what your game lacks, the Paste button stands at the top
+
 **Loot masters**
 - Game crashed? Votes that were not awarded yet come back from the raiders' addons and run again for a moment
 
