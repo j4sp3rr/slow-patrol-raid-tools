@@ -10,6 +10,7 @@ local M = {}  -- published at the end, like ns.LootVote
 local LAST = 3             -- seconds left once everybody has answered: time to correct a slip
 local AWAY = 120           -- offline this long, a vote no longer waits for them
 local EPIC, KEEP, AGAIN, RECENT = 4, 12 * 3600, 15, 1800  -- quality; seconds: a kept vote, the least time after a /reload, an award that may still lie on the corpse
+local WAIT, GATHER = 30, 6  -- seconds: how long after asking a raider's copy of a vote is taken; how long the copies are collected
 local EPOCH = 1700000000  -- flag numbers stay under 10 digits (the website's limit) and do not start over after a lost saved file
 local VOTE = "SPVOTE"
 local main, db
@@ -17,6 +18,8 @@ M.votes = {}
 local ticking = false
 local drops = {}         -- links in the loot window, epic or better, while it is open
 local waiting = false    -- kept votes that are not yet announced again after a /reload
+local asked              -- when this login asked the raid which votes of mine it holds
+local back = {}          -- votes the raiders held and a crash lost, not yet announced
 local win
 
 local function say(text) print("SlowPatrol: " .. text) end
@@ -29,6 +32,7 @@ function M.Use(store)
   db = store
   db.moves = type(db.moves) == "table" and db.moves or {}  -- answers an officer moved: who, from, to, when
   db.votes = type(db.votes) == "table" and db.votes or {}
+  db.finished = type(db.finished) == "table" and db.finished or {}  -- numbers of votes that are over: a raider's copy never brings one back
   M.votes = db.votes
   U.Try(M, "Reset")
 end
@@ -285,25 +289,33 @@ end
 function M.Stored(e)
   if e.kind ~= "gp" or L.Seq(e.id) ~= V.Me() then return end
   for _, v in ipairs(M.votes) do
-    if v.kept and v.item == e.item and not v.awarded and e.t >= v.till - v.secs then
+    if v.kept and v.item == e.item and not v.awarded and e.t >= (v.opened or v.till - v.secs) then
       v.open, v.awarded = false, e
       return
     end
   end
 end
 
+-- the raid and the guild can be read, and what is sent goes out
+local function ready() return not V.testing and not ns.practice and V.InRaid() and V.Officer(V.Me()) and not V.Locked() end
+
+-- an open vote once more, under its own number
+local function announce(v)
+  local secs = math.max(AGAIN, math.ceil(v.till - V.Now()))
+  v.ends, v.till = GetTime() + secs, V.Now() + secs
+  V.Send(VOTE, L.OpenMessage({ id = v.id, item = v.item, secs = secs, price = v.price, tiers = v.tiers }), "RAID")
+  V.Send(VOTE, "K " .. v.id .. " 1", "RAID")
+  V.Opened({ id = v.id, item = v.item, secs = secs, price = v.price, tiers = v.tiers }, V.Me())
+  V.Checks(v.id, V.Me())
+end
+
 local function resume()
   if not waiting then return end
-  if V.testing or not V.InRaid() or not V.Officer(V.Me()) or V.Locked() then return C_Timer.After(5, resume) end
+  if not ready() then return C_Timer.After(5, resume) end
   waiting = false
   for _, v in ipairs(M.votes) do
     if v.open then
-      local secs = math.max(AGAIN, math.ceil(v.till - V.Now()))
-      v.ends, v.till = GetTime() + secs, V.Now() + secs
-      V.Send(VOTE, L.OpenMessage({ id = v.id, item = v.item, secs = secs, price = v.price, tiers = v.tiers }), "RAID")
-      V.Send(VOTE, "K " .. v.id .. " 1", "RAID")
-      V.Opened({ id = v.id, item = v.item, secs = secs, price = v.price, tiers = v.tiers }, V.Me())
-      V.Checks(v.id, V.Me())
+      announce(v)
     elseif not v.awarded then
       v.asked = {}
       M.Progress(v)
@@ -313,22 +325,98 @@ local function resume()
   M.Paint()
 end
 
+-- A crash saves nothing: once per login the raiders' addons are asked which votes of mine they hold (M.Back takes the answers)
+-- the same function every time, so that the practice raid knows the loop for one
+local function ask() U.Try(M, "Ask") end
+function M.Ask()
+  if not ready() then return C_Timer.After(5, ask) end
+  asked = GetTime()
+  V.Send(VOTE, "L " .. KEEP, "RAID")
+  U.Try(V, "Hello")  -- and the record, now: an award the crash lost should be here before its vote is
+end
+
+local function awardedSince(item, t)
+  for id, e in pairs(V.Entries()) do
+    if e.kind == "gp" and e.item == item and e.t >= t and L.Seq(id) == V.Me() then return true end
+  end
+  return false
+end
+
+local function bringBack() U.Try(M, "BringBack") end
+function M.BringBack()
+  if not ready() then return C_Timer.After(5, bringBack) end
+  local list, names = back, {}
+  back = {}
+  table.sort(list, function(a, b) return a.opened < b.opened end)
+  for _, v in ipairs(list) do
+    if not awardedSince(v.item, v.opened) then  -- looked at only now: the others' records had time to come in
+      v.name = V.ItemName(v.item)
+      names[#names + 1] = v.name
+      M.votes[#M.votes + 1] = v
+      announce(v)
+      M.Filter(v)
+    end
+  end
+  if #names == 0 then return end
+  local one, words = #names == 1, table.concat(names, ", ")
+  say(("%d %s back after the crash: %s. %s again for a moment."):format(#names, one and "vote is" or "votes are", words,
+    one and "It runs" or "They run"))
+  local function whisper()
+    if #V.Without() == 0 then return end
+    V.Say((#words > 150 and #names .. " items" or words) .. ": the vote runs again, whisper your answer once more.")
+  end
+  if V.AskNew() then C_Timer.After(5, whisper) else whisper() end
+  start()
+  M.Paint()
+end
+
+-- "B": a raider's addon holds a vote of mine, seen `age` seconds ago
+function M.Back(open, age)
+  if not asked or GetTime() - asked > WAIT or not V.Officer(V.Me()) or age > KEEP then return end
+  if find(open.id) or db.finished[open.id] then return end
+  for _, v in ipairs(back) do
+    if v.id == open.id then return end
+  end
+  local set, recipe = V.Settings(), V.Recipe(open.item)
+  local full = recipe and set.recipe.gp or not recipe and L.Price(set, open.item, V.EquipLoc(open.item)) or nil
+  local opened = V.Now() - age
+  local v = fill(L.NewVote({ id = open.id, item = open.item, name = V.ItemName(open.item), price = open.price,  -- asking the name loads it
+    fixed = open.price ~= full and open.price or nil, tiers = open.tiers, secs = open.secs, ends = GetTime(), till = opened + open.secs,
+    asked = {}, addon = {}, night = today() }))
+  if recipe then
+    local prof, need = V.Requirement(open.item)
+    v.recipe, v.profession, v.need_skill = recipe, prof or L.PROFESSIONS[recipe], need
+  end
+  v.kept, v.opened = true, opened
+  if #back == 0 then C_Timer.After(GATHER, bringBack) end
+  back[#back + 1] = v
+end
+
 function M.Loaded(shared, store)
   main = shared
   local keep, gone = {}, {}
   for _, r in ipairs(type(store.hand) == "table" and store.hand or {}) do  -- before 1.1.0 such a vote was never marked
     if type(r) == "table" and r.vote and r.state == "handed" and r.purpose ~= "won" then gone[r.vote] = true end
   end
+  store.finished = type(store.finished) == "table" and store.finished or {}
+  for id, t in pairs(store.finished) do
+    if V.Now() - t >= KEEP then store.finished[id] = nil end
+  end
   for _, v in ipairs(type(store.votes) == "table" and store.votes or {}) do  -- an awarded one is in the record: it never comes back
-    if type(v) == "table" and v.id and not v.awarded and not v.settled and not gone[v.id] and type(v.till) == "number" and V.Now() - v.till < KEEP then
-      v.ends, v.kept = GetTime() + v.till - V.Now(), true
-      keep[#keep + 1] = fill(v)
+    if type(v) == "table" and v.id then
+      if v.awarded or v.settled or gone[v.id] then
+        store.finished[v.id] = V.Now()
+      elseif type(v.till) == "number" and V.Now() - v.till < KEEP then
+        v.ends, v.kept = GetTime() + v.till - V.Now(), true
+        keep[#keep + 1] = fill(v)
+      end
     end
   end
   store.votes = keep
   M.Use(store)
   waiting = #keep > 0
   if waiting then C_Timer.After(5, resume) end
+  C_Timer.After(5, ask)
   local function link(text) U.Try(M, "Link", text) end
   if type(hooksecurefunc) == "function" then  -- a shift-click on an item, whichever of these this client has
     for _, name in ipairs({ "HandleModifiedItemClick", "ChatEdit_InsertLink" }) do
@@ -394,6 +482,7 @@ function M.Put(link, price, name, secs, held)
   local v = fill(L.NewVote({ id = (V.Now() % 1000000) .. "." .. db.seq, item = item, name = name, price = full, fixed = price,
     tiers = recipe and L.RecipeTiers(set.recipe) or set.tiers, secs = secs, ends = GetTime() + secs, till = V.Now() + secs, asked = {},
     addon = {}, night = today() }))
+  v.opened = V.Now()  -- v.till moves with every announcement, this does not
   if recipe then
     local prof, need = V.Requirement(item)
     v.recipe, v.profession, v.need_skill = recipe, prof or L.PROFESSIONS[recipe], need

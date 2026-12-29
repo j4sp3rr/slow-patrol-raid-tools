@@ -730,6 +730,9 @@ local function sendHave(channel, target)
   for i, text in ipairs(L.Have(L.Frontier(db.entries))) do V.Send(RECORD, text, channel, target, "H" .. i .. (target or "")) end
 end
 
+-- asks the officers for what this copy of the record lacks
+function V.Hello() sendHave("GUILD") end
+
 -- new entries of this character: numbered, kept, and told to the guild. An entry may bring its own time
 function V.CreateAll(list)
   local me = V.Me()
@@ -1731,6 +1734,25 @@ local function miss(id, from)
   V.Send(VOTE, "M " .. id, "WHISPER", from)
 end
 
+local sentBack = {}  -- votes another raider has already sent back to their loot master
+
+-- "L <seconds>": a loot master asks which votes of theirs this player still holds, their game may have crashed. Not all of the raid
+-- answers at once, and what one has sent the others leave out
+local function holding(asker, far)
+  for _, vote in ipairs(V.votes) do
+    if vote.from == asker then sentBack[vote.id] = nil end
+  end
+  C_Timer.After(0.5 + math.random() * 2.5, function()
+    if V.testing then return end
+    for _, vote in ipairs(V.votes) do
+      local age = V.Now() - (vote.at or vote.till - vote.secs)
+      if vote.from == asker and not vote.winner and not vote.went and not sentBack[vote.id] and age <= far then
+        V.Send(VOTE, ("B %d %s"):format(math.max(0, age), L.OpenMessage(vote)), "RAID", nil, "B" .. vote.id)
+      end
+    end
+  end)
+end
+
 local function voteMessage(text, channel, sender)
   if not V.InGuild() then return end
   local me = V.Me()
@@ -1745,6 +1767,20 @@ local function voteMessage(text, channel, sender)
   end
   local from = V.Resolve(sender, V.Group())
   if not from or from == me then return end
+  local far = text:match("^L (%d+)$")
+  if far then
+    if channel == "RAID" and V.Officer(from) then holding(from, tonumber(far)) end
+    return
+  end
+  local age, held_ = text:match("^B (%d+) (.+)$")
+  if age then
+    local held = channel == "RAID" and L.ReadOpen(held_)
+    if held then
+      sentBack[held.id] = true
+      U.Try(V.master, "Back", held, tonumber(age))
+    end
+    return
+  end
   local id, tier = text:match("^A (%S+) ([%w_]+)$")
   if id then
     if channel == "WHISPER" then U.Try(V.master, "Answered", id, from, tier, sender) end

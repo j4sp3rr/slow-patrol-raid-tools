@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: Slow Patrol Raid Tools
 ## Notes: Gear check for pugs and the raid night. /sp or the minimap button opens the window, /sp raid or a right click the Boss bar, /sp me your own assignment, /sp tanks the tank order, /sp standings the points, /sp vote the open loot votes, /sp loot runs loot, /sp hand what still has to be handed out, /sp won who holds your loot, /sp pick what is picked up by itself and /sp night the raid night (officers), /sp learn a tour of the buttons with invented people, /sp test its loot master part, /sp check what your game lacks, /sp scale the size.
-## Version: 1.1.1
+## Version: 1.1.2
 ## IconTexture: Interface\AddOns\SlowPatrolRaidTools\textures\logo.tga
 ## OptionalDeps: EllesmereUI, SlowPatrol_Data
 ## SavedVariables: SlowPatrolDB

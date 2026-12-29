@@ -1,3 +1,8 @@
+# 1.1.2
+
+**Loot masters**
+- Game crashed? Votes that were not awarded yet come back from the raiders' addons and run again for a moment
+
 # 1.1.1
 
 **Everyone**
