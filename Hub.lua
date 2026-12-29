@@ -1392,8 +1392,8 @@ function H.Go(key, force)
   U.Try(Test, "Look")
 end
 
--- at every opening: who this player is now, and so which pages and buttons there are
-function H.Open(page)
+-- the page list, the bar and the options for who this player is now
+local function lay()
   role = roles()
   layBar()
   H.Size(shell.least())
@@ -1425,6 +1425,11 @@ function H.Open(page)
     frames.general = general()
     frames.general.who = who
   end
+end
+
+-- at every opening: who this player is now, and so which pages and buttons there are
+function H.Open(page)
+  lay()
   local want = page
   if not want then
     local o = db().open
@@ -1444,6 +1449,20 @@ function H.Again()
   if not (win and win:IsShown() and current) or boxed or V and V.testing then return end
   local now = roles()
   if now.lead ~= role.lead or now.listed ~= role.listed or now.officer ~= role.officer then H.Open(current) end
+end
+
+-- who this player is may change while the window is open (the guild gets named, a new list of raid leaders): the pages follow,
+-- also while a box is open, which stays
+function H.Again()
+  if not (win and win:IsShown() and current) or V and V.testing then return end
+  local now = roles()
+  if now.lead == role.lead and now.listed == role.listed and now.officer == role.officer then return end
+  lay()
+  if not boxed then
+    H.Go(current)
+  elseif frames.general then
+    frames.general:Hide()  -- made anew and shown: a box covers it
+  end
 end
 
 -- for the tour (LootTest.lua): what its ring goes round, the window, and whether those are words

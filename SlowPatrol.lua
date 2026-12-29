@@ -211,6 +211,13 @@ function Z.game()
   return players, unread
 end
 
+-- the game's results are taken for their zone: at its answer, a change of one, or "Reread the last search"
+function Z.take()
+  if not Z.owner or cleared then return end
+  local players, unread = Z.game()
+  if players then Z.lists[Z.owner] = { players = players, unread = unread } end
+end
+
 -- the players of the zone that is picked; never searches
 local function readSearch()
   found, hiddenResults, underLevel, Z.shown = {}, 0, 0, zone()
@@ -223,13 +230,6 @@ local function readSearch()
     return
   end
   if cleared then return end
-  if not Z.asked then
-    local players, unread = Z.game()
-    if players and (Z.owner or #players > 0 or unread > 0) then
-      Z.owner = Z.owner or Z.shown
-      Z.lists[Z.owner] = { players = players, unread = unread }
-    end
-  end
   local list = Z.lists[Z.shown]
   if not list then return end
   hiddenResults = list.unread
@@ -621,7 +621,7 @@ local function paintSearch(o)
   local line1
   if search.running or search.pending then
     line1 = "Searching " .. (search.label or o.label) .. (search.own and ", your language only..." or ", all languages...")
-  elseif search.ending and search.ending ~= "answered" then
+  elseif search.ending and search.ending ~= "answered" and (not search.zone or search.zone == zone()) then
     line1 = ENDINGS[search.ending] .. (search.why and " (" .. search.why .. ")" or "")
   end
   if #players > 0 then return #players, line1 or nextWords(), counts(noPlace) end
@@ -872,6 +872,7 @@ local function searchDue()
     search.pending, search.ending, search.why = false, "answered", nil
     tell("answered")
   end
+  Z.take()
   readSearch()
   paint()
 end
@@ -1134,6 +1135,7 @@ local function readPaste()
     local read, rest = U.Try(Vote, "Paste", pasted)
     lootRead, pasted = read, rest or pasted
   end
+  if lootRead and hubbed then U.Try(Hub, "Again") end  -- a new list of raid leaders: pages come and go at once
   local function to(page)  -- to the page the text is about, where this player has it
     if hubbed then U.Try(Hub, "Open", page) else showList() end  -- anew: the loot part may just have made you a raid leader
   end
@@ -1231,7 +1233,7 @@ end
 
 local function ended(how, why)
   tell(how, why)
-  Z.asked = nil  -- refused: the game still holds what it held
+  Z.asked = nil  -- refused: no list changes
   search.running, search.pending, search.ending, search.why = false, false, how, why
   greys()
   refresh()
@@ -1260,7 +1262,7 @@ local function doSearch()
   unmatched(o)
   -- categoryID, filter, preferred filters, languages, cross-faction, advanced filter, activities: as Blizzard's own Browse tab
   tell("asked")
-  Z.asked = zone()
+  Z.asked, Z.askedAt, Z.owner, s.zone = zone(), GetTime(), nil, zone()  -- what the game holds is nobody's until the answer
   if not pcall(C_LFGList.Search, o.category, 0, 0, all, false, nil, o.mine) then return ended("refused") end
   C_Timer.After(ANSWER, function()
     if s.token ~= token or not s.running then return end
@@ -1310,11 +1312,14 @@ local function more()
   U.Choose(moreButton, { { "Reread the last search", "reread" }, { "Level 60 only: " .. (on and "on" or "off"), "level" },
     { view == "whispers" and "Clear whispers, list and gear answers" or "Clear list and gear answers", "clear" } }, function(v)
     if v == "clear" then return clearList() end
-    if v == "level" then SlowPatrolDB.level60 = not on else cleared, search.ending = false, nil end
+    if v == "level" then SlowPatrolDB.level60 = not on else
+      cleared, search.ending, Z.owner = false, nil, zone()  -- the game's results, for the zone that is picked
+      Z.take()
+    end
     readSearch()
     showList()
     if v == "reread" and view == "search" then
-      say(Z.owner and Z.owner ~= zone() and "The last search was for " .. Z.owner .. ": pick it to see its players" or #found .. " players in the last search")
+      say(#found .. " players in the last search")
     end
   end, "")
 end
@@ -1822,7 +1827,7 @@ U.On(events, "OnEvent", function(_, event, first, ...)
   elseif event == "LFG_LIST_SEARCH_RESULTS_RECEIVED" or event == "LFG_LIST_SEARCH_RESULT_UPDATED" then
     if event == "LFG_LIST_SEARCH_RESULTS_RECEIVED" then  -- ours, or a search made elsewhere: the game keeps one
       -- ours goes to the zone it was asked for; one made in the game's own finder to the zone that is picked now
-      Z.owner, Z.asked = Z.asked or zone(), nil
+      Z.owner, Z.asked = Z.asked and GetTime() - Z.askedAt <= 60 and Z.asked or zone(), nil
       cleared, search.running, search.pending = false, false, true
       greys()
     end

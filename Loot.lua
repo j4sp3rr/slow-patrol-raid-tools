@@ -764,11 +764,10 @@ function L.ReadPaste(text)
       set.rules[#set.rules + 1], ok = { dir = f[2], who = who, what = f[4], value = f[5] }, true
     elseif kind == "de" and #f == 2 then
       for name in f[2]:gmatch("[^,]+") do set.de[#set.de + 1], ok = name, true end
-    elseif kind == "lead" and #f == 2 then  -- who the website marks as raid leader; no such line: unknown, set.leads stays nil
-      if f[2] == "-" then set.leads, ok = false, true end  -- nobody is marked: a list that was kept ends
-      for name in f[2] ~= "-" and f[2]:gmatch("[^,]+") or function() end do
-        set.leads = set.leads or {}
-        set.leads[name], ok = true, true
+    elseif kind == "lead" and #f == 4 and tonumber(f[2]) and f[3] ~= "" then  -- time;guild;names, "-": nobody is marked
+      set.leads, set.leadAt, set.leadGuild, ok = set.leads or {}, tonumber(f[2]), f[3], true
+      for name in f[4]:gmatch("[^,]+") do
+        if name ~= "-" then set.leads[name] = true end
       end
     end
     if not ok then bad = bad + 1 end
