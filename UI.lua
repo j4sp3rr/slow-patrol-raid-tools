@@ -1045,17 +1045,28 @@ function U.GripStop(w)
   local from = g.from
   g.from, w.sizing = nil, nil
   g:SetScript("OnUpdate", nil)
-  w:StopMovingOrSizing()
   local wide, high = w:GetWidth(), w:GetHeight()
   g.paint()
   if wide == from[1] and high == from[2] then return end  -- a click without dragging: no size, no place
-  local left, top = w:GetLeft(), w:GetTop()
-  if left and top then  -- its place is its top left corner, whatever anchor the game chose
-    w:ClearAllPoints()
-    w:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, top)
-  end
-  U.Keep(w)
+  U.Keep(w)  -- it hangs from its top left corner since the mouse went down
   U.Resize(w, wide ~= from[1] and wide or nil, high)
+end
+
+-- The window's size is worked out from how far the cursor went: the game's own sizing let a window that hung from
+-- its middle run away from the mouse.
+local function drag(w)
+  local g = w.sizer
+  local from, o = g.from, g.o
+  if not from then return end
+  if IsMouseButtonDown and not IsMouseButtonDown("LeftButton") then return U.GripStop(w) end
+  local x, y = GetCursorPosition()
+  local k = w:GetEffectiveScale()
+  local wide = math.max(from.least, math.min(from[1] + (x - from.x) / k, from.wide))
+  local high = math.max(o.least[2], math.min(from[2] + (from.y - y) / k, from.high))
+  wide, high = math.floor(wide + .5), math.floor(high + .5)
+  if wide == w:GetWidth() and high == w:GetHeight() then return end
+  w:SetSize(wide, high)
+  if o.follow then U.Try(U, "Follow", o, wide, high) end  -- parts whose sizes are worked out follow the mouse
 end
 
 -- o: first, least = {wide, high}; still: never moved off others when its size changes; apply(wide, high) sets the size and places the parts; need(): the least width now
@@ -1100,27 +1111,17 @@ function U.Grip(w, o)
   end)
   U.On(g, "OnMouseDown", function(_, button)
     if button and button ~= "LeftButton" then return end
-    if not (w.StartSizing and w.SetResizable) then return end
     local left, top = w:GetLeft(), w:GetTop()
-    if not (left and top) then return end
+    if not (left and top and GetCursorPosition) then return end
     w:ClearAllPoints()
     w:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, top)
     local sw = screen()
     local least, room = o.least[1], math.max(o.least[1], sw - left)  -- to the edge of the screen: it cannot grow off it
     if o.need then least = math.max(least, o.need()) room = math.max(room, least) end
-    local high = math.max(o.least[2], top)
-    w:SetResizable(true)
-    if w.SetResizeBounds then w:SetResizeBounds(least, o.least[2], room, high) elseif w.SetMinResize then w:SetMinResize(least, o.least[2]) w:SetMaxResize(room, high) end
-    g.from, w.sizing = { w:GetWidth(), w:GetHeight() }, true
+    local x, y = GetCursorPosition()
+    g.from, w.sizing = { w:GetWidth(), w:GetHeight(), x = x, y = y, least = least, wide = room, high = math.max(o.least[2], top) }, true
     g.paint()
-    w:StartSizing("BOTTOMRIGHT")
-    if not o.follow then return end
-    local wide, tall
-    g:SetScript("OnUpdate", function()  -- parts whose sizes are worked out follow the mouse; only when the size changed
-      if w:GetWidth() == wide and w:GetHeight() == tall then return end
-      wide, tall = w:GetWidth(), w:GetHeight()
-      U.Try(U, "Follow", o, wide, tall)
-    end)
+    U.On(g, "OnUpdate", function() drag(w) end)
   end)
   U.On(g, "OnMouseUp", function() U.GripStop(w) end)
   local watch = CreateFrame("Frame", nil, w)  -- leaves the window's own scripts alone
@@ -1128,9 +1129,11 @@ function U.Grip(w, o)
   U.On(watch, "OnHide", function() U.GripStop(w) end)
   if not U.screenWatch then
     U.screenWatch = CreateFrame("Frame")
-    for _, event in ipairs({ "DISPLAY_SIZE_CHANGED", "UI_SCALE_CHANGED" }) do pcall(U.screenWatch.RegisterEvent, U.screenWatch, event) end
-    U.On(U.screenWatch, "OnEvent", function()
-      for _, x in ipairs(grips) do fit(x) end
+    for _, event in ipairs({ "DISPLAY_SIZE_CHANGED", "UI_SCALE_CHANGED", "PLAYER_REGEN_DISABLED" }) do pcall(U.screenWatch.RegisterEvent, U.screenWatch, event) end
+    U.On(U.screenWatch, "OnEvent", function(_, event)
+      for _, x in ipairs(grips) do
+        if event == "PLAYER_REGEN_DISABLED" then U.GripStop(x) else fit(x) end  -- a fight ends a drag
+      end
     end)
   end
   fit(w)

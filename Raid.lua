@@ -3004,13 +3004,27 @@ end
 -- the width of a third of the bar, or of what BAR.COLS makes of it
 function Ord.column() return (bar.wide - 20 - (BAR.COLS - 1) * T.gap) / BAR.COLS end
 
--- The bar is as wide as the long words of now would make two lines of three; the buttons themselves share it in equal columns.
+-- what a button needs for its short words with a two-digit number, 5 beside them
+local function short(b)
+  local words = b.word .. ((b == bar.groups or b == bar.invite or b == bar.stop) and DOT .. "88" or "")
+  local need = U.Width(words, T.body)
+  if b == bar.stop then need = math.max(need, U.Width("Pull " .. Ord.PULL .. "s", T.body)) end
+  return need + 10 + (b.picture and T.icon + 4 or 0)
+end
+
+-- The bar is as wide as the grid needs for the short words, from the start, and never more than two lines of the long
+-- words would make it: then the words are cut. The buttons share it in equal columns.
 function Ord.columns()
+  local old, most = BAR.W, 0
   for _, line in ipairs(bar.row) do
     local need = T.gap * (#line - 1)
-    for _, b in ipairs(line) do need = need + math.max(b.first, U.Width(b.long, T.body) + 2 * T.room + (b.picture and T.icon + 4 or 0)) end
-    bar.wide = math.max(bar.wide, need + 20)
+    for _, b in ipairs(line) do
+      need = need + math.max(b.first, U.Width(b.long, T.body) + 2 * T.room + (b.picture and T.icon + 4 or 0))
+      most = math.max(most, short(b))
+    end
+    old = math.max(old, need + 20)
   end
+  bar.wide = math.max(bar.wide, math.min(old, BAR.COLS * most + (BAR.COLS - 1) * T.gap + 20))
   local wide = Ord.column()
   for i, b in ipairs(bar.six) do
     b:SetPoint("TOPLEFT", 10 + (i - 1) % BAR.COLS * (wide + T.gap), -40 - math.floor((i - 1) / BAR.COLS) * (T.high + T.gap))

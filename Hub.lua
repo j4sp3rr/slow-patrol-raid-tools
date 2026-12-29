@@ -829,6 +829,7 @@ local function buildLoot()
     f.scroll:SetHeight(ANS - 8)
     f.resScroll:SetHeight(ANS - 68 - 40)
     low:SetPoint("TOPLEFT", 0, -ANS)
+    low:SetWidth(content)
   end
   f.stretch()
   return f
@@ -838,10 +839,10 @@ local function officerRow(f)
   if f.acts then return end
   f.count = text(f.low, T.body, T.why, T.pad, 59, 250)
   f.acts = {}
-  local x = needed - T.pad
+  local x = -T.pad
   for i, b in ipairs({ { "Copy for the website", function() try(V, "Copy") end }, { "Open Loot", function() try(M, "Goto", "now") end } }) do
     local button = U.Button(f.low, b[1], b[2])
-    button:SetPoint("TOPRIGHT", f.low, "TOPLEFT", x, -54)
+    button:SetPoint("TOPRIGHT", f.low, "TOPRIGHT", x, -54)
     x = x - button.need - T.gap
     f.acts[i] = button
   end
@@ -1360,7 +1361,7 @@ function H.Paint()
   if not boxed then
     local f = frames[current]
     if f then
-      f:SetSize(needed, HIGH)
+      f:SetSize(content, HIGH)  -- its lines and what stands at the right hang from its right edge
       if f.stretch then f.stretch() end
     end
     if f and painters[current] then painters[current](f) end
