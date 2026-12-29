@@ -2,7 +2,7 @@
 
 **Everyone**
 - A button that opens a list has its arrow in a part of its own, turned over while the list is open
-- Boss bar: the buttons stand in three straight columns where they fit, the tank buttons fill their line, Windows and All are equally wide and their text is level with them. A list button's edge lights up under the mouse
+- Boss bar: all buttons equally wide on one grid, with shorter words (Post, Groups, Invite, Ask tanks, Ready check, Pull); the whole words show under the mouse. The tanks have a line of their own. A list button's edge lights up under the mouse
 - Drag the small squares in the lower right corner of Standings or Raid control to make the window wider or taller
 - Drag the small squares in the lower right corner of the main window to make it wider or taller: more lines in its lists, longer messages in Recruit. Options, General: First sizes puts every window back. The tour has a line about it
 - The frame of the paste and copy box keeps its lines right when the Size changes

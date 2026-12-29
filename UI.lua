@@ -282,9 +282,11 @@ function U.Button(parent, words, onClick, options)
   U.On(b, "OnEnter", function(self)
     self.over = true
     paint(self)
-    if type(self.why) ~= "string" then return end
+    local why = type(self.why) == "string" and self.why
+    if not (why or self.tip) then return end
     GameTooltip:SetOwner(self, "ANCHOR_TOP")
-    GameTooltip:SetText(self.why)
+    GameTooltip:SetText(why or self.tip)
+    if why and self.tip and GameTooltip.AddLine then GameTooltip:AddLine(self.tip) end
     GameTooltip:Show()
   end)
   U.On(b, "OnLeave", function(self)

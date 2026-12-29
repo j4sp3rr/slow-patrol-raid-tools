@@ -1485,7 +1485,7 @@ local function invite()
   if needsRaid(s) then
     if not has(C_PartyInfo, "ConvertToRaid") then return tell("Making a raid is not available in this game version: do it by hand") end
     C_PartyInfo.ConvertToRaid()
-    return tell("Made it a raid: press Invite missing again")
+    return tell("Made it a raid: press Invite again")
   end
   if not has(C_PartyInfo, "InviteUnit") then return tell("Inviting is not available in this game version: invite by hand") end
   local n = IsInRaid() and #s.here.missing or math.min(#s.here.missing, PLACES - 1)  -- alone: a party first
@@ -2084,7 +2084,7 @@ function Ord.places(pool, parent, o)
     b:SetText(color(T.label, k) .. " " .. (lit and w.class == "SHAMAN" and name or classed(name, w.class)))
     b:SetSize(o.width, T.high)
     b:ClearAllPoints()
-    b:SetPoint("TOPLEFT", o.x + (k - 1) * (o.width + 4), o.y)
+    b:SetPoint("TOPLEFT", o.x + (k - 1) * (o.width + (o.gap or 4)), o.y)
     b.place, b.o = k, o
     able(b, o.why, lit)
     b:Show()
@@ -2594,7 +2594,7 @@ end
 
 -- ---- the Boss bar, one panel with a set height: title, buttons, a line, the tanks, your own assignment, the notes
 
-local BAR = { W = 380, LINE = 96, TANKS = 129, OWN = 191, NOTES = 262, EDGE = 9, LEAST = 305 }  -- where the bar's parts start; least: two lines of notes
+local BAR = { W = 380, COLS = 3, LINE = 104, TANKS = 136, OWN = 214, NOTES = 285, EDGE = 9, LEAST = 328 }  -- where the bar's parts start; least: two lines of notes
 
 -- the height you chose by dragging the lower edge or in Options; else the design's for your screen
 function R.Height(new)
@@ -2733,34 +2733,37 @@ local function buildBar()
   bar.next = button(bar, ">", told(function() turn(1) end), { small = true })
   U.Close(bar, R.ToggleBar)
   bar.next:SetPoint("TOPRIGHT", -8 - T.low - 8, -8)
-  bar.row, bar.wide = {}, BAR.W
+  bar.row, bar.six, bar.wide = {}, {}, BAR.W
   for i, b in ipairs({ { "boss", "Post", postAll }, { "groups", "Set up groups", setUpNow },
       { "invite", "Invite missing", invite }, { "ask", "Ask tanks", function() askTanks(true) end }, { "ready", "Ready check", Ord.readyCheck }, { "stop", "Cancel pull" .. DOT .. "60", Ord.pullButton } }) do
     bar[b[1]] = button(bar, b[2], told(b[3]), { icon = i < 5 and b[1] or nil })
     local line = i <= 3 and 1 or 2
     bar.row[line] = bar.row[line] or {}
     table.insert(bar.row[line], bar[b[1]])
+    bar.six[i] = bar[b[1]]
+    bar[b[1]].long, bar[b[1]].tip = b[2], b[2]
   end
-  bar.groups.longest, bar.invite.longest = "Set up groups" .. DOT .. "88", "Invite missing" .. DOT .. "88"
+  for key, word in pairs({ boss = "Post", groups = "Groups", invite = "Invite", ask = "Ask tanks", ready = "Ready check", stop = "Cancel" }) do bar[key].word = word end
+  bar.stop.tip = "Cancel pull"
   bar.line = U.Text(bar, T.small, T.text, true)
-  bar.line:SetPoint("LEFT", bar, "TOPLEFT", 10, -BAR.LINE - 2 - T.high / 2)
+  bar.line:SetPoint("LEFT", bar, "TOPLEFT", 10, -BAR.LINE - T.high / 2)
   if bar.line.SetMaxLines then bar.line:SetMaxLines(2) end
   bar.windows = U.Drop(button(bar, "Windows", function(self) U.Try(ns.Hub, "Windows", self) end))
-  bar.windows:SetPoint("TOPRIGHT", -10, -BAR.LINE - 2)
-  for _, y in ipairs({ BAR.TANKS - 2, BAR.OWN - 2, BAR.NOTES - 4 }) do
+  bar.windows:SetPoint("TOPRIGHT", -10, -BAR.LINE)
+  for _, y in ipairs({ BAR.TANKS, BAR.OWN - 7, BAR.NOTES - 4 }) do
     local rule = U.Line(bar, T.rule)
     rule:SetPoint("TOPLEFT", 1, -y)
     rule:SetPoint("TOPRIGHT", -1, -y)
   end
   bar.tanks = U.Text(bar, T.body, T.label)
-  bar.tanks:SetPoint("TOPLEFT", 10, -BAR.TANKS - 10)
+  bar.tanks:SetPoint("LEFT", bar, "TOPLEFT", 10, -BAR.TANKS - 7 - T.high / 2)
   bar.tanks:SetText("Tanks")
   bar.places = {}
   bar.all = button(bar, "Review" .. DOT .. "99", told(function() R.OpenOrder() end))  -- as wide as it ever gets
   bar.all:SetText("All")
-  bar.all:SetPoint("TOPRIGHT", -10, -BAR.TANKS - 31.5)  -- between the tanks and the rule, two lines of text beside it
+  bar.all:SetPoint("TOPRIGHT", -10, -BAR.TANKS - 7)
   bar.state = U.Text(bar, T.small, T.why, true)
-  bar.state:SetPoint("LEFT", bar, "TOPLEFT", 10, -BAR.TANKS - 31.5 - T.high / 2)
+  bar.state:SetPoint("LEFT", bar.tanks, "RIGHT", 8, 0)
   if bar.state.SetMaxLines then bar.state:SetMaxLines(2) end
   bar.mine = {}
   for i = 1, 4 do
@@ -2860,8 +2863,10 @@ function Ord.paintStop()
   if left <= 0 or inFight() then left = 0 end
   local _, _, rank = read()
   bar.stop.looks = left > 0 and T.alarm or T.button
-  bar.stop:SetText(left > 0 and "Cancel pull" .. DOT .. math.ceil(left - 0.05) or "Pull " .. Ord.PULL .. "s")
-  if bar.stop.given then bar.stop:SetWidth(bar.stop.given) end  -- it stays as wide as the row made it: nothing moves under the mouse
+  local count = left > 0 and math.ceil(left - 0.05) or nil
+  bar.stop.long = count and "Cancel pull" .. DOT .. count or "Pull " .. Ord.PULL .. "s"
+  bar.stop.word, bar.stop.number, bar.stop.tip = count and "Cancel" or "Pull " .. Ord.PULL .. "s", count, count and "Cancel pull" or "Pull " .. Ord.PULL .. "s"
+  Ord.say(bar.stop)  -- as wide as its column: nothing moves under the mouse
   able(bar.stop, not inside and (not IsInGroup() and "You are not in a group" or IsInRaid() and rank == 0 and "Needs raid leader or assistant"
     or inFight() and "In a fight" or not has(C_PartyInfo, "DoCountdown") and "Not available in this game version") or nil, left > 0)
   if left <= 0 or bar.stop.ticks then return end
@@ -2944,17 +2949,17 @@ function Ord.barTanks(s, boss)
   if boss then
     local places, class = Ord.placesOf(s, boss), Ord.classes(s)
     words, open_ = Ord.barState(s, boss, places)
-    local left = 10 + U.Width("Tanks", T.body) + 8
-    Ord.places(bar.places, bar, { who = Ord.who(places, Ord.tanks(s), class), on = boss.name, x = left, y = -BAR.TANKS - 4,
-      width = (bar.wide - left - 10 - 4 * (math.max(#places, 2) - 1)) / math.max(#places, 2),
+    local n = math.max(#places, 2)
+    Ord.places(bar.places, bar, { who = Ord.who(places, Ord.tanks(s), class), on = boss.name, x = 10, y = -BAR.TANKS - 39, gap = T.gap,
+      width = (bar.wide - 20 - T.gap * (n - 1)) / n,
       why = #boss.variants < 2 and "This boss has one tank" or nil,
       swap = told(function(i, j) Ord.setPlaces(s, boss, Ord.swapped(places, i, j)) end) })
   else
     for _, b in ipairs(bar.places) do b:Hide() end
   end
-  local side = math.max(bar.windows.need, bar.all.need)  -- Windows and All: one width, one right edge
-  bar.state:SetWidth(bar.wide - 26 - side)
-  bar.state:SetText(words)
+  local side = Ord.column()  -- Windows and All: one column wide, at the right
+  bar.state:SetWidth(bar.wide - 20 - side - T.gap - U.Width("Tanks", T.body) - 8)
+  bar.state:SetText((words:gsub("^Order:", "order:")))
   bar.all.looks = open_ > 0 and T.alarm or T.button
   bar.all:SetText(open_ > 0 and "Review" .. DOT .. open_ or "All")
   bar.all:SetWidth(side)
@@ -2988,46 +2993,29 @@ function R.ReadyState(finished)
   R.Paint()
 end
 
--- what a button needs once its number has come
-function R.Reserve(b)
-  return math.max(b.need, b.longest and U.Width(b.longest, T.body) + 2 * T.room + (b.picture and T.icon + 4 or 0) or 0)
+-- the words of a bar button with its number, the words cut when the column is too narrow; the number stays
+function Ord.say(b)
+  local number = b.number and DOT .. b.number or ""
+  local room = (b.given or BAR.W) - 10 - (b.picture and T.icon + 4 or 0)
+  b:SetText(U.Width(b.word .. number, T.body) <= room and b.word .. number or U.Fit(b.word, room - U.Width(number, T.body)) .. number)
+  if b.given then b:SetWidth(b.given) end
 end
 
-local function sum(line, of)
-  local all = T.gap * (#line - 1)
-  for _, b in ipairs(line) do all = all + of(b) end
-  return all
-end
+-- the width of a third of the bar, or of what BAR.COLS makes of it
+function Ord.column() return (bar.wide - 20 - (BAR.COLS - 1) * T.gap) / BAR.COLS end
 
-local function set(b, line, x, wide)
-  b:SetPoint("TOPLEFT", x, -40 - (line - 1) * (T.high + 4))
-  b.given = wide
-  b:SetWidth(wide)
-  return x + wide + T.gap
-end
-
--- The bar is as wide as the words of now make it. The two lines share three columns when those, with room for the numbers, fit
--- the width without numbers with at least 5 (else 10) beside the words; if not, each line divides the width by itself.
-local LEAST_ROOM = 5
+-- The bar is as wide as the long words of now would make two lines of three; the buttons themselves share it in equal columns.
 function Ord.columns()
-  local first, now = function(b) return b.first end, function(b) return b.need end
-  local cols, total = {}, 2 * T.gap
-  for _, r in ipairs(bar.row) do bar.wide = math.max(bar.wide, sum(r, now) + 20) end
-  for k, b in ipairs(bar.row[1]) do
-    cols[k] = math.max(R.Reserve(b), R.Reserve(bar.row[2][k]))
-    total = total + cols[k]
+  for _, line in ipairs(bar.row) do
+    local need = T.gap * (#line - 1)
+    for _, b in ipairs(line) do need = need + math.max(b.first, U.Width(b.long, T.body) + 2 * T.room + (b.picture and T.icon + 4 or 0)) end
+    bar.wide = math.max(bar.wide, need + 20)
   end
-  local font = U.Width("Set up groups", T.body)
-  if bar.decided ~= font then  -- once for a font, so that nothing jumps while in use
-    local least = BAR.W
-    for _, r in ipairs(bar.row) do least = math.max(least, sum(r, first) + 20) end
-    bar.decided, bar.shared = font, total - (least - 20) <= 6 * (T.room - LEAST_ROOM)
-  end
-  local inner = bar.wide - 20
-  for line, r in ipairs(bar.row) do
-    local want = sum(r, R.Reserve) - inner <= 2 * #r * (T.room - LEAST_ROOM) and R.Reserve or now
-    local more, x = (inner - (bar.shared and total or sum(r, want))) / #r, 10
-    for k, b in ipairs(r) do x = set(b, line, x, (bar.shared and cols[k] or want(b)) + more) end
+  local wide = Ord.column()
+  for i, b in ipairs(bar.six) do
+    b:SetPoint("TOPLEFT", 10 + (i - 1) % BAR.COLS * (wide + T.gap), -40 - math.floor((i - 1) / BAR.COLS) * (T.high + T.gap))
+    b.given = wide
+    Ord.say(b)
   end
 end
 
@@ -3044,11 +3032,14 @@ local function paintBar()
   able(bar.prev, not (boss and i > 1) and "This is the first boss" or nil)
   able(bar.next, not (boss and i < n) and "This is the last boss" or nil)
   able(bar.boss, reason("boss", s))
-  bar.groups:SetText(groupsLabel(s))
+  bar.groups.long, bar.groups.number = groupsLabel(s), s and #s.moves > 0 and #s.moves or nil
   bar.groups.looks = s and #s.moves > 0 and T.alarm or T.button
   able(bar.groups, reason("groups", s), s and #s.moves > 0)
   local missing = s and #s.here.missing or 0
-  bar.invite:SetText(s and missing > 0 and needsRaid(s) and "Make it a raid" or "Invite missing" .. (missing > 0 and DOT .. missing or ""))
+  local raid = s and missing > 0 and needsRaid(s)
+  bar.invite.long = raid and "Make it a raid" or "Invite missing" .. (missing > 0 and DOT .. missing or "")
+  bar.invite.word, bar.invite.tip = raid and "Make raid" or "Invite", raid and "Make it a raid" or "Invite missing"
+  bar.invite.number = not raid and missing > 0 and missing or nil
   able(bar.invite, reason("invite", s), missing > 0)
   able(bar.ask, reason("ask", s, true))
   Ord.paintStop()
@@ -3061,7 +3052,7 @@ local function paintBar()
   local ends = bar.prev.need + bar.next.need + T.low + 40
   bar.wide = math.max(bar.wide, U.Width(bar.title:GetText(), T.title, true) + ends)
   Ord.columns()
-  local room = bar.wide - 26 - math.max(bar.windows.need, bar.all.need)
+  local room = bar.wide - 20 - Ord.column() - T.gap
   bar.line:SetWidth(room)
   bar.line:SetText(Ord.barLine(s))
   if (bar.line:GetStringHeight() or 0) > 30 then bar.line:SetText(Ord.barLine(s, true)) end
