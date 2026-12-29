@@ -1751,11 +1751,14 @@ local function holding(asker, far)
       local age = V.Now() - (vote.at or vote.till - vote.secs)
       if vote.from == asker and age <= far then
         local over = vote.winner or vote.went or vote.dropped
+        local head = ("%s %d %s;"):format(over and "D" or "B", math.max(0, age), asker)
+        local body = over and ("%s %d %s"):format(vote.id, vote.item, vote.winner and vote.winner.name or "-") or L.OpenMessage(vote)
         local what = over and "D" .. vote.id or copy(vote)
-        if not sentBack[asker][what] then
-          local body = over and ("%s %d %s"):format(vote.id, vote.item, vote.winner and vote.winner.name or "-") or L.OpenMessage(vote)
-          V.Send(VOTE, ("%s %d %s;%s"):format(over and "D" or "B", math.max(0, age), asker, body), "RAID", nil, "B" .. vote.id)
+        if not over and #head + #body > 255 then  -- the vote filled its message: the copy goes without tiers, "-" in their place
+          body = ("O %s %d %d %d -"):format(vote.id, vote.item, vote.secs, vote.price)
+          what = body
         end
+        if not sentBack[asker][what] then V.Send(VOTE, head .. body, "RAID", nil, "B" .. vote.id) end
       end
     end
   end)
@@ -1782,9 +1785,11 @@ local function voteMessage(text, channel, sender)
   end
   local age, master, body = text:match("^B (%d+) ([^;]+);(.+)$")
   if age then
-    local held = channel == "RAID" and L.ReadOpen(body)
+    local bare = body:match("^(O %S+ %d+ %d+ %d+) %-$")
+    local held = channel == "RAID" and L.ReadOpen(bare and bare .. " x:x:0:roll" or body)
     if held then
-      if sentBack[master] then sentBack[master][copy(held)] = true end
+      if bare then held.tiers = nil end
+      if sentBack[master] then sentBack[master][bare and body or copy(held)] = true end
       if master == me then U.Try(V.master, "Back", held, tonumber(age)) end
     end
     return

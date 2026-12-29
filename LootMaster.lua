@@ -309,6 +309,14 @@ local function announce(v)
   V.Checks(v.id, V.Me())
 end
 
+-- the game takes 255 bytes: a longer vote would reach nobody, without a word
+local function tooLong(v, what)
+  local size = #L.OpenMessage(v)
+  if size <= 255 then return false end
+  say(("%s: %s, the vote is too long for the game (%d of 255 bytes). Shorten the tier names on the website."):format(v.name, what, size))
+  return true
+end
+
 local function resume()
   if not waiting then return end
   if not ready() then return C_Timer.After(5, resume) end
@@ -346,7 +354,7 @@ local function award(used, item, opened, who)
   for id, e in pairs(entries) do
     if e.kind == "gp" and e.item == item and e.t >= opened and (not who or e.who == who) and not undone[id] and not used[id] then
       used[id] = true
-      return true
+      return e.who or "somebody"
     end
   end
 end
@@ -371,6 +379,7 @@ local function choose(c)
   end
   best = best or c.copies[1]
   local notes, name = {}, V.ItemName(c.item)
+  if best.bare then notes[1] = name .. ": the copy was too long to carry its tiers, yours are used." end
   for _, o in ipairs(c.copies) do
     if o.price ~= best.price then
       notes[#notes + 1] = ("%s: the raiders' copies differ (price %d and %d), %d is used."):format(name, o.price, best.price, best.price)
@@ -394,7 +403,7 @@ local function build(c, open, full)
     local prof, need = V.Requirement(open.item)
     v.recipe, v.profession, v.need_skill = recipe, prof or L.PROFESSIONS[recipe], need
   end
-  v.kept, v.opened = true, c.opened
+  v.kept, v.opened, v.back = true, c.opened, true
   return v
 end
 
@@ -408,23 +417,30 @@ function M.BringBack()
     if v.awarded then used[v.awarded.id] = true end
   end
   for _, d in pairs(over) do
-    if d.who and not award(used, d.item, d.opened, d.who) then
+    if not d.who then
+      say(V.ItemName(d.item) .. ": not run again, the raiders say it is over. Put it up again if there was a second.")
+    elseif not award(used, d.item, d.opened, d.who) then
       say(("%s: not run again, the raiders say %s won it."):format(V.ItemName(d.item), d.who))
     end
   end
   local names, more = {}, 0
   for _, c in ipairs(list) do
-    if not db.finished[c.id] and not award(used, c.item, c.opened) then
+    local got = not db.finished[c.id] and award(used, c.item, c.opened)
+    if got then
+      say(("%s: not run again, %s got one meanwhile. Put it up again if there was a second."):format(V.ItemName(c.item), got))
+    elseif not db.finished[c.id] then
       if #names == MOST_BACK then
         more = more + 1
       else
         local open, full, notes = choose(c)
         local v = build(c, open, full)
-        for _, note in ipairs(notes) do say(note) end
-        names[#names + 1] = v.name
-        M.votes[#M.votes + 1] = v
-        announce(v)
-        M.Filter(v)
+        if not tooLong(v, "not run again") then
+          for _, note in ipairs(notes) do say(note) end
+          names[#names + 1] = v.name
+          M.votes[#M.votes + 1] = v
+          announce(v)
+          M.Filter(v)
+        end
       end
     end
   end
@@ -450,6 +466,7 @@ end
 -- "B": a raider's addon holds a running vote of mine, seen `age` seconds ago
 function M.Back(open, age)
   if not inTime(age) or find(open.id) or db.finished[open.id] then return end
+  if not open.tiers then open.tiers, open.bare = select(2, mine(open.item)), true end
   for _, c in ipairs(back) do
     if c.id == open.id then
       c.copies[#c.copies + 1] = open
@@ -461,9 +478,21 @@ function M.Back(open, age)
   back[#back + 1] = { id = open.id, item = open.item, opened = V.Now() - age, copies = { open } }
 end
 
+-- "D" for a vote that came back already: a winner takes it off; without one it stays, so that a made-up "D" takes nothing unseen
+local function late(v, who)
+  if not v.back or v.awarded or v.settled then return end
+  if not who then return say(v.name .. ": the raiders say this vote was over. Take it off if it is.") end
+  M.TakeOff({ vote = v })
+  if v.settled then say(("%s: taken off, the raiders say %s won it. Put it up again if there was a second."):format(v.name, who))
+  else say(("%s: the raiders say %s won it. Take it off."):format(v.name, who)) end
+end
+
 -- "D": a raider's addon holds a vote of mine that is over: a winner, gone to the disenchanter or the bank, or taken back
 function M.Done(id, item, who, age)
-  if not inTime(age) or find(id) or ended[id] then return end
+  if not inTime(age) then return end
+  local v = find(id)
+  if v then return late(v, who) end
+  if db.finished[id] or ended[id] then return end
   gather()
   db.finished[id] = V.Now()
   ended[id] = { item = item, who = who, opened = V.Now() - age - 2 }  -- `age` is rounded down, clocks differ by a moment
@@ -560,6 +589,7 @@ function M.Put(link, price, name, secs, held)
     tiers = recipe and L.RecipeTiers(set.recipe) or set.tiers, secs = secs, ends = GetTime() + secs, till = V.Now() + secs, asked = {},
     addon = {}, night = today() }))
   v.opened = V.Now()  -- v.till moves with every announcement, this does not
+  if tooLong(v, "not put up") then return end
   if recipe then
     local prof, need = V.Requirement(item)
     v.recipe, v.profession, v.need_skill = recipe, prof or L.PROFESSIONS[recipe], need
