@@ -1044,9 +1044,14 @@ function U.GripStop(w)
   g:SetScript("OnUpdate", nil)
   w:StopMovingOrSizing()
   local wide, high = w:GetWidth(), w:GetHeight()
-  U.Keep(w)
   g.paint()
-  if wide == from[1] and high == from[2] then return end  -- a click without dragging
+  if wide == from[1] and high == from[2] then return end  -- a click without dragging: no size, no place
+  local left, top = w:GetLeft(), w:GetTop()
+  if left and top then  -- its place is its top left corner, whatever anchor the game chose
+    w:ClearAllPoints()
+    w:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, top)
+  end
+  U.Keep(w)
   U.Resize(w, wide ~= from[1] and wide or nil, high)
 end
 

@@ -1882,7 +1882,7 @@ function V.ToggleStandings()
     board.status = U.Text(board, T.body, T.why)
     board.status:SetPoint("BOTTOMLEFT", T.pad, 14)
     board.status:SetSize(WIDE - 2 * T.pad - 30, 16)  -- the corner is the grip's
-    U.Grip(board, { first = { WIDE, TALL }, least = { WIDE, 260 }, tall = true,
+    U.Grip(board, { first = { WIDE, TALL }, least = { WIDE, 272 }, tall = true,
       apply = function(wide, high) board:SetSize(wide, high) end })
   elseif board:IsShown() then
     return board:Hide()
