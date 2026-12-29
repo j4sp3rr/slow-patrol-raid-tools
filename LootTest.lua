@@ -329,7 +329,7 @@ end
 -- nothing that a button opens; point() what the ring marks; done() says you did what was asked; skip() does it for you; arrive() once you
 -- are there; near: the window the words are about; leave() clears up; lines() what guild chat would say
 local CHAPTERS = {
-  { key = "window", name = "The window", course = "basics", v = 9, steps = {
+  { key = "window", name = "The window", course = "basics", v = 10, steps = {
     { words = function()
         return turtle() and "This button opens Slow Patrol Raid Tools. Click it now, or type /sp."
           or "Slow Patrol's button is the turtle: on the minimap, or in your button bar if an addon collects them. Click it now, or type /sp."
@@ -344,8 +344,8 @@ local CHAPTERS = {
       end,
       at = "main", show = examples, point = hub("bar") },
     { new = 9, words = "Drag the corner to make a window larger.", at = "main", point = hub("grip") },
-    { words = "The pages. Overview is the evening so far, Loot the votes and what you won, Options your settings. Click **Loot** now.",
-      small = "The line at the bottom of a page says why a button is grey.", at = "main", point = hub("pages"),
+    { new = 10, words = "The pages. Overview is the evening so far, Loot the votes and what you won, Tutorial this tour, Options your settings, its parts in a row at the top. Click **Loot** now.",
+      small = "The line at the bottom of a page says why a button is grey. When a newer version is out, a window says so once a day; /sp update shows it again.", at = "main", point = hub("pages"),
       done = function() return U.Try(V.hub, "Page") == "loot" end, skip = on("loot") },
   } },
   { key = "job", name = "Your assignments", course = "basics", v = 5, steps = {
@@ -596,6 +596,13 @@ local CHAPTERS = {
     { new = 2, words = "After the raid: **Copy for the website**, Ctrl+C, and paste on the website's Ledger. That is how tonight's points and awards get onto the site.",
       small = "Grey here: a pretend evening has nothing to copy.",
       at = "lootwindow", show = started, point = function() return M.Part("copy") end },
+  } },
+  { key = "check", name = "Addon check", course = "loot", v = 10, steps = {
+    { new = 10, words = "Who has no addon, or an older one? Click **Addon check**. **Check now** asks again, **Skip this raid** leaves out somebody you know about. Nothing goes to chat.",
+      small = "Also /sp who and the list Windows. It asks by itself when somebody joins and every 5 minutes, never in a boss fight.",
+      at = "tonight", point = hub("check"),
+      done = function() return U.Try(ns.Check, "Shown") end, skip = function() U.Try(ns.Check, "Open") end,
+      leave = function() U.Try(ns.Check, "Hide") end },
   } },
 }
 local BY = {}

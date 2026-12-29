@@ -1564,6 +1564,7 @@ function H.Part(what)
   local kind, key = what:match("^(%a+):(%a+)$")
   if kind == "bar" then return shownOf(barButtons, { { key = key } }) end
   if kind == "nav" then return shownOf(PART[key] and tabButtons or nav, { { key = key } }) end
+  if what == "check" and current == "tonight" then return { frames.tonight.check }, win end
   local out = {}
   if what == "facts" and current == "tonight" then
     for _, fact in ipairs(frames.tonight.facts) do

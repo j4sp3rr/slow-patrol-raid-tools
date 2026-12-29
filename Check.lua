@@ -267,6 +267,9 @@ function C.Open()
 end
 
 function C.Shown() return win and win:IsShown() and true or false end
+function C.Hide()
+  if win then win:Hide() end
+end
 
 -- the Overview line: two lines of words, or nil for who is no officer
 function C.Summary()
