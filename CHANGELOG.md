@@ -3,7 +3,7 @@
 **Everyone**
 - A button that opens a list has its arrow in a part of its own, turned over while the list is open
 - Boss bar: the buttons stand in three straight columns, the tank buttons fill their line, Windows and All are equally wide and their text is level with them. A list button's edge lights up under the mouse
-- Drag the arrow in the lower right corner of Standings to show more or fewer lines
+- Drag the arrow in the lower right corner of Standings to show more or fewer lines, of Raid control to make it taller
 
 **Raid leaders**
 - When the website's text names its raid leaders, Bosses, Recruit and the Boss bar are for them only, alts included. Raid assist or officer rank alone no longer opens them, and the option "Raid lead pages" is gone. Tanks still get the tank question, everybody their assignments

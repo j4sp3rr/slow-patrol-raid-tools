@@ -970,6 +970,12 @@ end
 
 local WIDE, TALL, TITLE = 520, 462, 36
 local LINE, LISTTOP, LISTH, ITEMTOP, ITEMH = 44, 102, 132, 234, 170
+local HIGH = TALL  -- the height the player chose, at least TALL
+-- half of the extra height goes to the list of items, in whole lines and at most three more; the rest to the table of names
+local function room(high)
+  local more = math.min(3, math.max(0, math.floor((high - TALL) / 2 / LINE))) * LINE
+  HIGH, LISTH, ITEMTOP, ITEMH = high, 132 + more, 234 + more, 170 + high - TALL - more
+end
 local LISTW, TABLEW, ROWH = 490, 474, 26
 local LEAST, MOST, MANY = V.LEAST, V.MOST, 6
 local SHOW_WHY = false         -- question 4: true shows again why the proposed winner is proposed
@@ -1982,7 +1988,7 @@ end
 
 -- the window keeps its top left corner when it shrinks to the title line and back
 local function resize(high)
-  if win:GetHeight() == high then return end
+  if win:GetHeight() == high or win.sizing then return end
   local x, y = win:GetLeft(), win:GetTop()
   if x and y then
     win:ClearAllPoints()
@@ -1998,7 +2004,9 @@ function M.Draw()
   local notes = {}
   local list = gather(notes)
   local strip_ = SHRINK and V.Locked() and not expanded
-  resize(strip_ and TITLE or TALL)
+  if strip_ then U.GripStop(win) end  -- a fight starts while he drags: the size is kept, then the strip
+  show(win.sizer, not strip_)
+  resize(strip_ and TITLE or HIGH)
   show(win.body, not strip_)
   show(win.show, strip_)
   paintTitle(list, strip_)
@@ -2071,7 +2079,7 @@ function M.Draw()
   end
   table.sort(said, function(a, b) return a[1] < b[1] or a[1] == b[1] and a[2] < b[2] end)
   local words = said[1] and said[1][2] or ""
-  win.note:SetText(fit(words, WIDE - 2 * T.pad, T.small))
+  win.note:SetText(fit(words, WIDE - 2 * T.pad - 30, T.small))
   U.Ink(win.note, words:find("^!") and T.amber or T.label)
   local _, trades = counts()
   U.Able(win.tell, not V.hand and "The list to hand out is not there" or V.Locked() and V.LOCK or trades == 0 and "Nothing to trade" or nil)
@@ -2172,7 +2180,6 @@ local function build()
 
   win.scroll = U.Scroll(now)
   win.scroll:SetPoint("TOPLEFT", 6, -LISTTOP)
-  win.scroll:SetSize(LISTW, LISTH)
   win.list = CreateFrame("Frame", nil, win.scroll)
   win.list:SetSize(LISTW, LINE)
   win.scroll:SetScrollChild(win.list)
@@ -2182,8 +2189,6 @@ local function build()
   win.empty:SetWordWrap(true)
   win.empty:SetText("Nothing to hand out. Items you pick up in a raid appear here.")
   local rule = U.Line(now, T.edge)
-  rule:SetPoint("TOPLEFT", 0, -(ITEMTOP - 1))
-  rule:SetPoint("TOPRIGHT", 0, -(ITEMTOP - 1))
 
   win.head = U.Text(now, T.body, T.label)
   win.sentence = U.Text(now, T.body, T.white)
@@ -2270,7 +2275,6 @@ local function build()
 
   win.doneScroll = U.Scroll(win.donePanel)
   win.doneScroll:SetPoint("TOPLEFT", 6, -(TITLE + 34))
-  win.doneScroll:SetSize(LISTW, ITEMTOP + ITEMH - TITLE - 36)
   win.doneList = CreateFrame("Frame", nil, win.doneScroll)
   win.doneList:SetSize(LISTW, 1)
   win.doneScroll:SetScrollChild(win.doneList)
@@ -2278,15 +2282,31 @@ local function build()
   if V.night then U.Try(V.night, "Panel", win.nightPanel, TITLE + 34) end
 
   local low = U.Line(body, T.rule)
-  low:SetPoint("TOPLEFT", 0, -(ITEMTOP + ITEMH))
-  low:SetPoint("TOPRIGHT", 0, -(ITEMTOP + ITEMH))
   win.add = U.Button(body, "Add from bags", addFromBags)
   win.tell = U.Button(body, "Tell the raid", function() U.Try(V.hand, "Tell") end)
   win.copy = U.Button(body, "Copy for the website", V.Copy)
-  U.Row({ win.add, win.tell, win.copy }, "TOPLEFT", T.pad, -(ITEMTOP + ITEMH + 6))
   win.note = U.Text(body, T.small, T.label)
-  win.note:SetPoint("TOPLEFT", T.pad, -(TALL - 18))
-  win.note:SetSize(WIDE - 2 * T.pad, 15)
+  win.note:SetSize(WIDE - 2 * T.pad - 30, 15)  -- the corner is the grip's
+  local function place()  -- what stands lower in a taller window
+    win.scroll:SetSize(LISTW, LISTH)
+    rule:SetPoint("TOPLEFT", 0, -(ITEMTOP - 1))
+    rule:SetPoint("TOPRIGHT", 0, -(ITEMTOP - 1))
+    win.doneScroll:SetSize(LISTW, ITEMTOP + ITEMH - TITLE - 36)
+    low:SetPoint("TOPLEFT", 0, -(ITEMTOP + ITEMH))
+    low:SetPoint("TOPRIGHT", 0, -(ITEMTOP + ITEMH))
+    U.Row({ win.add, win.tell, win.copy }, "TOPLEFT", T.pad, -(ITEMTOP + ITEMH + 6))
+    win.note:SetPoint("TOPLEFT", T.pad, -(HIGH - 18))
+  end
+  local function follow(_, high)
+    room(high)
+    place()
+    M.Draw()
+  end
+  U.Grip(win, { first = { WIDE, TALL }, least = { WIDE, TALL }, tall = true, follow = function(wide, high) follow(wide, high) end,
+    apply = function(wide, high)
+      if not (SHRINK and V.Locked() and not expanded) then resize(high) end
+      follow(wide, high)
+    end })
   U.On(win, "OnHide", function()
     if win:IsShown() then return end  -- the whole screen was hidden
     U.Unchoose()
