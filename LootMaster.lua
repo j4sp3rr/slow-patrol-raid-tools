@@ -485,7 +485,11 @@ end
 -- "D" for a vote that came back already: a winner takes it off; without one it stays, so that a made-up "D" takes nothing unseen
 local function late(v, who)
   if not v.back or v.awarded or v.settled then return end
-  if not who then return say(v.name .. ": the raiders say this vote was over. Take it off if it is.") end
+  if not who then
+    if v.overSaid then return end  -- several raiders say the same: one line a vote
+    v.overSaid = true
+    return say(v.name .. ": the raiders say this vote was over. Take it off if it is.")
+  end
   M.TakeOff({ vote = v })
   if v.settled then say(("%s: taken off, the raiders say %s won it. Put it up again if there was a second."):format(v.name, who))
   else say(("%s: the raiders say %s won it. Take it off."):format(v.name, who)) end
