@@ -969,15 +969,26 @@ end
 -- ---------------------------------------------------------------- the Loot window
 
 local WIDE, TALL, TITLE = 520, 462, 36
+local COL = {}
 local LINE, LISTTOP, LISTH, ITEMTOP, ITEMH = 44, 102, 132, 234, 170
+local LISTW, TABLEW, ROWH = 490, 474, 26
 local HIGH = TALL  -- the height the player chose, at least TALL
 local NOTE = WIDE - 12 - 21  -- the line at the bottom: up to the grip's arrow
+-- extra width: longer item names, the table's columns evenly; what stands at the right stays there
+local function columns(extra)
+  local k = extra / 5  -- every column but the answer
+  for i, c in ipairs(M.COLUMNS) do
+    local before = ({ 0, 1, 1, 2, 3, 4 })[i]
+    COL[c[1]] = { c[3] + before * k, c[4] + (c[1] ~= "tier" and k or 0) }
+  end
+end
 -- half of the extra height goes to the list of items, in whole lines and at most three more; the rest to the table of names
-local function room(high)
+local function room(wide, high)
+  WIDE, LISTW, TABLEW, NOTE = wide, wide - 30, wide - 46, wide - 33
+  columns(wide - 520)
   local more = math.min(3, math.max(0, math.floor((high - TALL) / 2 / LINE))) * LINE
   HIGH, LISTH, ITEMTOP, ITEMH = high, 132 + more, 234 + more, 170 + high - TALL - more
 end
-local LISTW, TABLEW, ROWH = 490, 474, 26
 local LEAST, MOST, MANY = V.LEAST, V.MOST, 6
 local SHOW_WHY = false         -- question 4: true shows again why the proposed winner is proposed
 local SHRINK = true            -- question 6: false and the window keeps its size in a boss fight
@@ -1297,6 +1308,7 @@ local function lineFrame(i)
   l.bar:SetSize(3, LINE - 1)
   l.rule:SetPoint("TOPLEFT", 0, -y - LINE + 1)
   l.rule:SetPoint("TOPRIGHT", win.list, "TOPLEFT", LISTW, -y - LINE + 1)
+  l.under = -y - LINE + 1
   l.icon = win.list:CreateTexture(nil, "ARTWORK")
   l.icon:SetPoint("TOPLEFT", 6, -y - 6)
   l.icon:SetSize(32, 32)
@@ -1400,8 +1412,8 @@ local function line(i)
   for _, c in ipairs(M.COLUMNS) do
     if c[1] ~= "tier" then
       local t = U.Text(win.rows, T.body, T.white)
-      t:SetSize(c[4], 17)
       if c[1] ~= "name" then t:SetJustifyH("RIGHT") end
+      t:SetSize(COL[c[1]][2], 17)
       r.cells[c[1]] = t
     end
   end
@@ -1445,7 +1457,6 @@ local function at(b, x, y)
   b:Show()
 end
 
-local COL = {}
 
 -- the lines of a closed vote; -> the height and how many lines want the item
 local function paintRows(v, rows, d)
@@ -1572,7 +1583,7 @@ local function paintVote(x, say_)
   local left = secondsOf(v)
   p.track:SetPoint("TOPLEFT", T.pad, -(y + 5))
   p.fill:SetPoint("TOPLEFT", T.pad, -(y + 5))
-  p.fill:SetWidth(math.max(1, 430 * left / math.max(1, v.secs)))
+  p.fill:SetWidth(math.max(1, (WIDE - 90) * left / math.max(1, v.secs)))
   show(p.fill, left > 0)
   show(p.track, true)
   set(p.time, V.Locked() and "paused" or left .. "s", WIDE - T.pad - 56, y + 4)
@@ -1731,7 +1742,7 @@ local function paintItem(x, notes)
       for i, c in ipairs(M.COLUMNS) do
         local h = win.heads[i]
         h:ClearAllPoints()
-        h:SetPoint("TOPLEFT", T.pad + c[3], -top)
+        h:SetPoint("TOPLEFT", T.pad + COL[c[1]][1], -top)
         h:Show()
       end
       top = top + 16
@@ -1989,7 +2000,7 @@ end
 
 -- the window keeps its top left corner when it shrinks to the title line and back
 local function resize(high)
-  if win:GetHeight() == high or win.sizing then return end
+  if win:GetHeight() == high and win:GetWidth() == WIDE or win.sizing then return end
   local x, y = win:GetLeft(), win:GetTop()
   if x and y then
     win:ClearAllPoints()
@@ -2288,7 +2299,26 @@ local function build()
   win.copy = U.Button(body, "Copy for the website", V.Copy)
   win.note = U.Text(body, T.small, T.label)
   win.note:SetSize(NOTE, 15)  -- ends before the grip's arrow
-  local function place()  -- what stands lower in a taller window
+  local function place()  -- what stands lower in a taller window, and wider in a wider one
+    win.list:SetWidth(LISTW)
+    for _, l in ipairs(win.lines) do
+      l.back:SetSize(LISTW, LINE - 1)
+      l.rule:SetPoint("TOPRIGHT", win.list, "TOPLEFT", LISTW, l.under)
+    end
+    win.empty:SetWidth(WIDE - 2 * T.pad)
+    win.sentence:SetWidth(WIDE - 2 * T.pad)
+    win.warning:SetWidth(WIDE - 2 * T.pad)
+    win.field.holder:SetSize(WIDE - 100, 26)
+    win.voting.track:SetSize(WIDE - 90, 6)
+    win.voting.count:SetWidth(WIDE - 2 * T.pad)
+    for i, c in ipairs(M.COLUMNS) do win.heads[i]:SetSize(COL[c[1]][2], 14) end
+    for _, r in ipairs(lines) do
+      for key, t in pairs(r.cells) do t:SetSize(COL[key][2], 17) end
+    end
+    win.rows:SetWidth(TABLEW)
+    win.doneList:SetWidth(LISTW)
+    win.note:SetSize(NOTE, 15)
+    if V.night then U.Try(V.night, "Wide", WIDE) end
     win.scroll:SetSize(LISTW, LISTH)
     rule:SetPoint("TOPLEFT", 0, -(ITEMTOP - 1))
     rule:SetPoint("TOPRIGHT", 0, -(ITEMTOP - 1))
@@ -2298,12 +2328,12 @@ local function build()
     U.Row({ win.add, win.tell, win.copy }, "TOPLEFT", T.pad, -(ITEMTOP + ITEMH + 6))
     win.note:SetPoint("TOPLEFT", T.pad, -(HIGH - 18))
   end
-  local function follow(_, high)
-    room(high)
+  local function follow(wide, high)
+    room(wide, high)
     place()
     M.Draw()
   end
-  U.Grip(win, { first = { WIDE, TALL }, least = { WIDE, TALL }, tall = true, follow = function(wide, high) follow(wide, high) end,
+  U.Grip(win, { first = { WIDE, TALL }, least = { WIDE, TALL }, still = true, follow = follow,
     apply = function(wide, high)
       if not (SHRINK and V.Locked() and not expanded) then resize(high) end
       follow(wide, high)
@@ -2490,7 +2520,7 @@ function M.Lock()
   M.Paint()
 end
 
-for i, c in ipairs(M.COLUMNS) do COL[c[1]] = { c[3], c[4] } end
+columns(0)
 
 V.master = M
 ns.LootMaster = M

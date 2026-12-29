@@ -1000,7 +1000,6 @@ function U.SizeOf(w)
   local sw, sh = screen()
   local wide = math.max(o.least[1], math.min(s and s.w or o.first[1], sw))
   local high = math.max(o.least[2], math.min(s and s.h or o.first[2], sh))
-  if o.tall then wide = o.first[1] end
   if o.need then wide = math.max(wide, o.need()) end
   return wide, high
 end
@@ -1057,12 +1056,12 @@ function U.GripStop(w)
   U.Resize(w, wide ~= from[1] and wide or nil, high)
 end
 
--- o: first, least = {wide, high}; tall: only taller; apply(wide, high) sets the size and places the parts; need(): the least width now
+-- o: first, least = {wide, high}; still: never moved off others when its size changes; apply(wide, high) sets the size and places the parts; need(): the least width now
 function U.Grip(w, o)
   local g = CreateFrame("Frame", nil, w)
   w.sizer, g.o = g, o
   grips[#grips + 1] = w
-  if o.tall then w.still = true end  -- it grows where it stands and pushes no other
+  if o.still then w.still = true end  -- it grows where it stands and pushes no other
   g:SetSize(GRIP, GRIP)
   g:SetPoint("BOTTOMRIGHT")
   if g.SetFrameLevel and w.GetFrameLevel then g:SetFrameLevel(w:GetFrameLevel() + 10) end
@@ -1107,7 +1106,6 @@ function U.Grip(w, o)
     local sw = screen()
     local least, room = o.least[1], math.max(o.least[1], sw - left)  -- to the edge of the screen: it cannot grow off it
     if o.need then least = math.max(least, o.need()) room = math.max(room, least) end
-    if o.tall then least, room = w:GetWidth(), w:GetWidth() end
     local high = math.max(o.least[2], top)
     w:SetResizable(true)
     if w.SetResizeBounds then w:SetResizeBounds(least, o.least[2], room, high) elseif w.SetMinResize then w:SetMinResize(least, o.least[2]) w:SetMaxResize(room, high) end

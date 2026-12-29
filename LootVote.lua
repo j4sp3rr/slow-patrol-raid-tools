@@ -1821,17 +1821,37 @@ function V.Status()
   return "Current as of " .. at, T.green
 end
 
+-- the four columns share the extra width, the headers with them
+local COLUMNS = { { "Name", 6, 200 }, { "EP", 214, 60 }, { "GP", 282, 60 }, { "PR", 350, 60 } }
+local wider = 0  -- how much wider than at first
+local function placeRow(r, i)
+  r.back:SetSize(WIDE + wider - 46, T.row)
+  for k, c in ipairs(COLUMNS) do
+    r.cells[k]:SetPoint("TOPLEFT", c[2] + (k - 1) * wider / 4, -(i - 1) * T.row)
+    r.cells[k]:SetSize(c[3] + wider / 4, T.row)
+  end
+end
+
+local function lay(wide)
+  wider = wide - WIDE
+  for k, c in ipairs(COLUMNS) do
+    board.heads[k]:SetPoint("TOPLEFT", T.pad + c[2] + (k - 1) * wider / 4, -44)
+    board.heads[k]:SetSize(c[3] + wider / 4, 16)
+  end
+  for i, r in ipairs(board.rows) do placeRow(r, i) end
+  board.list:SetWidth(wide - 46)
+  board.status:SetSize(wide - 2 * T.pad - 30, 16)  -- the corner is the grip's
+end
+
 local function boardRow(i)
   if board.rows[i] then return board.rows[i] end
   local r = { back = U.Solid(board.list, T.current, "BACKGROUND"), cells = {} }
   r.back:SetPoint("TOPLEFT", 0, -(i - 1) * T.row)
-  r.back:SetSize(WIDE - 46, T.row)
-  for k, c in ipairs({ { 6, 200 }, { 214, 60 }, { 282, 60 }, { 350, 60 } }) do
+  for k in ipairs(COLUMNS) do
     r.cells[k] = U.Text(board.list, T.body, T.white)
-    r.cells[k]:SetPoint("TOPLEFT", c[1], -(i - 1) * T.row)
-    r.cells[k]:SetSize(c[2], T.row)
     if k > 1 then r.cells[k]:SetJustifyH("RIGHT") end
   end
+  placeRow(r, i)
   board.rows[i] = r
   return r
 end
@@ -1866,12 +1886,12 @@ function V.ToggleStandings()
   if not board then
     board = V.Window("SlowPatrolStandings", "lootStandings", "DIALOG", 120, -100)
     board:SetSize(WIDE, TALL)
-    for k, c in ipairs({ { "Name", 6, 200 }, { "EP", 214, 60 }, { "GP", 282, 60 }, { "PR", 350, 60 } }) do
+    board.heads = {}
+    for k, c in ipairs(COLUMNS) do
       local t = U.Text(board, T.small, T.label)
-      t:SetPoint("TOPLEFT", T.pad + c[2], -44)
-      t:SetSize(c[3], 16)
       if k > 1 then t:SetJustifyH("RIGHT") end
       t:SetText(c[1])
+      board.heads[k] = t
     end
     local scroll = U.Scroll(board)
     scroll:SetPoint("TOPLEFT", T.pad, -64)
@@ -1881,9 +1901,11 @@ function V.ToggleStandings()
     scroll:SetScrollChild(board.list)
     board.status = U.Text(board, T.body, T.why)
     board.status:SetPoint("BOTTOMLEFT", T.pad, 14)
-    board.status:SetSize(WIDE - 2 * T.pad - 30, 16)  -- the corner is the grip's
-    U.Grip(board, { first = { WIDE, TALL }, least = { WIDE, 272 }, tall = true,
-      apply = function(wide, high) board:SetSize(wide, high) end })
+    U.Grip(board, { first = { WIDE, TALL }, least = { WIDE, 272 }, still = true, follow = lay,
+      apply = function(wide, high)
+        board:SetSize(wide, high)
+        lay(wide)
+      end })
   elseif board:IsShown() then
     return board:Hide()
   end

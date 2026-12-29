@@ -1077,6 +1077,13 @@ local function bossButton(self)
 end
 
 -- built into the Loot window's tab; top: how far down its own room starts
+-- the Raid control window was made wider or narrower
+function N.Wide(wide)
+  if not (w and w.note) then return end
+  w.note:SetWidth(wide - 2 * T.pad)
+  for _, r in ipairs(w.rows) do r[2]:SetWidth(wide - 2 * T.pad - 100) end
+end
+
 function N.Panel(host, top)
   w = { top = top }
   w.act = U.Button(host, "Start", function()
