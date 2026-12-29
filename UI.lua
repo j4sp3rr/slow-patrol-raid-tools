@@ -1060,6 +1060,8 @@ local function drag(w)
   if not from then return end
   if IsMouseButtonDown and not IsMouseButtonDown("LeftButton") then return U.GripStop(w) end
   local x, y = GetCursorPosition()
+  if not from.moved and x == from.x and y == from.y then return end  -- a click: a size over the screen's is not cut to it
+  from.moved = true
   local k = w:GetEffectiveScale()
   local wide = math.max(from.least, math.min(from[1] + (x - from.x) / k, from.wide))
   local high = math.max(o.least[2], math.min(from[2] + (from.y - y) / k, from.high))

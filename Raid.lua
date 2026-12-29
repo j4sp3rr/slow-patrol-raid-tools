@@ -2790,7 +2790,7 @@ function Ord.barLine(s, counts)
   if barText then return barText end
   local check = Ord.checking() and Ord.readyLine()
   if check then return check end
-  if not data then return "Paste the website's groups in the window: Groups, Copy for the addon" end
+  if not data then return "Paste the website's groups" .. (counts and "" or " in the window") .. ": Groups, Copy for the addon" end
   if not s then return "Which raid is yours? Choose it " .. (hub and "on the Bosses page" or "in the Raid night view") end
   if s.hidden > 0 then return SOME end
   local text = ("%d of %d here"):format(#s.here.here - #s.here.offline, #s.raid.players)
@@ -3006,9 +3006,10 @@ function Ord.column() return (bar.wide - 20 - (BAR.COLS - 1) * T.gap) / BAR.COLS
 
 -- what a button needs for its short words with a two-digit number, 5 beside them
 local function short(b)
-  local words = b.word .. ((b == bar.groups or b == bar.invite or b == bar.stop) and DOT .. "88" or "")
-  local need = U.Width(words, T.body)
-  if b == bar.stop then need = math.max(need, U.Width("Pull " .. Ord.PULL .. "s", T.body)) end
+  local need = U.Width(b.word, T.body)
+  -- the words that carry a number, whatever the button says now
+  local counted = b == bar.groups and "Groups" or b == bar.invite and "Invite" or b == bar.stop and "Cancel"
+  if counted then need = math.max(need, U.Width(counted .. DOT .. "88", T.body)) end
   return need + 10 + (b.picture and T.icon + 4 or 0)
 end
 
@@ -3042,7 +3043,8 @@ local function paintBar()
   local s = yours()
   local boss, i, n
   if s then boss, i, n = current(s.raid) end
-  bar.title:SetText(boss and color(GREY, i .. " of " .. n) .. "  " .. boss.name or "SlowPatrol")
+  local function heading(at, name) return color(GREY, at .. " of " .. n) .. "  " .. name end
+  bar.title:SetText(boss and heading(i, boss.name) or "SlowPatrol")
   able(bar.prev, not (boss and i > 1) and "This is the first boss" or nil)
   able(bar.next, not (boss and i < n) and "This is the last boss" or nil)
   able(bar.boss, reason("boss", s))
@@ -3065,6 +3067,9 @@ local function paintBar()
   -- 380 wide; wider only when its words need it, and then it stays that wide, so that no button moves away under the mouse
   local ends = bar.prev.need + bar.next.need + T.low + 40
   bar.wide = math.max(bar.wide, U.Width(bar.title:GetText(), T.title, true) + ends)
+  for at, name in ipairs(boss and orderOf(s.raid) or {}) do  -- the longest of the evening, from the start
+    bar.wide = math.max(bar.wide, U.Width(heading(at, name), T.title, true) + ends)
+  end
   Ord.columns()
   local room = bar.wide - 20 - Ord.column() - T.gap
   bar.line:SetWidth(room)

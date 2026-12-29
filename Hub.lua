@@ -828,6 +828,10 @@ local function buildLoot()
   function f.stretch()
     f.scroll:SetHeight(ANS - 8)
     f.resScroll:SetHeight(ANS - 68 - 40)
+    local wide = content - x - T.pad - 22  -- the results, their scroll bar and the winner's line follow the width
+    f.resScroll:SetWidth(wide)
+    f.res:SetWidth(wide)
+    for _, r in ipairs(f.rows) do r.back:SetWidth(wide) end
     low:SetPoint("TOPLEFT", 0, -ANS)
     low:SetWidth(content)
   end
@@ -852,7 +856,7 @@ local function resultRow(f, i)
   if f.rows[i] then return f.rows[i] end
   local r = { back = U.Solid(f.res, T.current, "BACKGROUND"), cells = {} }
   r.back:SetPoint("TOPLEFT", 0, -(i - 1) * RES)
-  r.back:SetSize(needed - T.pad * 2 - VOTES - 36, RES)
+  r.back:SetSize(content - T.pad * 2 - VOTES - 36, RES)
   for k, col in ipairs(COLS) do r.cells[k] = text(f.res, T.body, T.white, col[2], (i - 1) * RES + 3, col[3]) end
   f.rows[i] = r
   return r
