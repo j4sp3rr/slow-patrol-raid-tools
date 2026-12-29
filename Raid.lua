@@ -3599,11 +3599,17 @@ end
 -- warnings and notes that are not for raiders. cv = which text I have, cq = send me yours, cd = a part of it
 local ANNOUNCE, FIRST, LOST, COMP_PARTS = 300, 10, 60, 400  -- seconds: say it again, after joining, a text whose next part stays away; parts
 local want, compNr, inRaid_ = nil, 0, false  -- want: {made, pasted, at} of the text that is on its way
+local waiting  -- for the game to name the guild
+
+local function unnamed()
+  local ok, yes = pcall(function() return ns.LootVote.Unnamed() end)
+  return ok and yes == true
+end
 
 -- who the groups text goes between: raid leaders by the website's list, without one the officers
 local function mayShare(name)
   local V = ns.LootVote
-  if not (V and V.Officer and name) or V.fake or V.testing then return false end
+  if not (V and V.Officer and name) or V.fake or V.testing or unnamed() then return false end
   local ok, yes = pcall(function()  -- the loot part may be broken: then no sync, and the groups go on
     local lead = V.Lead(name)
     if lead == nil then return V.Officer(name) end
@@ -3615,7 +3621,15 @@ end
 local function stamp() return db.stamp or { made = data and data.made or 0, pasted = 0 } end
 
 local function announce(to)
-  if inside or not IsInRaid() or not has(C_ChatInfo, "SendAddonMessage") or not mayShare(me()) then return end
+  if inside or not IsInRaid() or not has(C_ChatInfo, "SendAddonMessage") then return end
+  if unnamed() then  -- once the guild is named: else the groups of a login would wait for the next round
+    if not waiting then
+      waiting = true
+      C_Timer.After(FIRST, function() waiting = false announce() end)
+    end
+    return
+  end
+  if not mayShare(me()) then return end
   local s = db.text and stamp() or { made = 0, pasted = 0 }  -- cleared: nothing to give
   enqueue("cv" .. (to or ""), { VERSION .. ";cv;" .. s.made .. ";" .. s.pasted }, function() end, to)
 end

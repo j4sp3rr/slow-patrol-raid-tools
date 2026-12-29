@@ -1444,13 +1444,6 @@ function H.Open(page)
   end
 end
 
--- who this player is may change while the window is open (the guild gets named, a new list of raid leaders): the pages follow
-function H.Again()
-  if not (win and win:IsShown() and current) or boxed or V and V.testing then return end
-  local now = roles()
-  if now.lead ~= role.lead or now.listed ~= role.listed or now.officer ~= role.officer then H.Open(current) end
-end
-
 -- who this player is may change while the window is open (the guild gets named, a new list of raid leaders): the pages follow,
 -- also while a box is open, which stays
 function H.Again()

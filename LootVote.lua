@@ -142,6 +142,13 @@ local function ourList()
   return name ~= nil and name:lower() == want:lower()
 end
 
+-- a list is saved and the game has not named the guild yet: whose it is cannot be told, so no groups go either way
+function V.Unnamed()
+  local s = db and db.settings
+  if not (s and s.leadGuild and s.leads and next(s.leads) and V.InGuild() and type(GetGuildInfo) == "function") then return false end
+  return main.plain((GetGuildInfo("player"))) == nil
+end
+
 function V.Settings()  -- voteSecs: this officer's own choice, else the website's
   local s = db.settings or {}
   return { base = s.base or L.BASE, secs = not V.testing and SlowPatrolDB.voteSecs or s.secs or L.SECS, pug = s.pug, tiers = s.tiers or L.TIERS, slots = s.slots, items = s.items,
@@ -548,7 +555,11 @@ local function leadLine(line) return line:find("^base;lead;") ~= nil end
 -- the one rule for every way in: of two lists of raid leaders the one of the newer text stays, whatever the rest of the copy is.
 -- `into` gets the other's when that is newer, lines and all -> whether it did
 local function keepLeads(into, other)
-  if not (other and other.leadAt) or into.leadAt and into.leadAt >= other.leadAt then return false end
+  local latest = V.Now() + 86400  -- a list from further ahead than that is not taken
+  local bad = into.leadAt and into.leadAt > latest
+  local take = other and other.leadAt and other.leadAt <= latest and (bad or not into.leadAt or into.leadAt < other.leadAt)
+  if not (take or bad) then return false end
+  other = take and other or {}
   local lines = {}
   for _, line in ipairs(into.lines or {}) do
     if not leadLine(line) then lines[#lines + 1] = line end

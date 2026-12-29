@@ -1840,6 +1840,7 @@ U.On(events, "OnEvent", function(_, event, first, ...)
     queueSearch()
   elseif event == "LFG_LIST_SEARCH_FAILED" then
     local why = plain(first)
+    Z.asked = nil  -- also after the 15 seconds: what the game holds next is not the answer to ours
     if search.running then ended("failed", type(why) == "string" and why or nil) end
   elseif event == "ADDON_ACTION_BLOCKED" or event == "ADDON_ACTION_FORBIDDEN" then
     return
