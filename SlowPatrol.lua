@@ -1632,6 +1632,7 @@ SlashCmdList.SLOWPATROL = function(text)
   if Test and word == "learn example" then return U.Try(Test, "Example") end
   if Vote and word == "check" then return U.Try(Vote, "Check") end
   if Vote and word == "who" then return U.Try(Vote, "AskWho") end
+  if word == "update" then return U.Try(ns.Check, "Update") end
   local option, value = (word or ""):match("^(%a+)%s*(%a*)$")
   if Vote and (option == "sound" or option == "autopass") then return U.Try(Vote, "Option", option, value) end
   if Vote and type(text) == "string" and text:lower():match("^%s*standings%s*$") then return U.Try(Vote, "ToggleStandings") end
@@ -1768,6 +1769,7 @@ U.On(events, "OnEvent", function(_, event, first, ...)
     or event == "GROUP_ROSTER_UPDATE" or event == "GUILD_ROSTER_UPDATE" then
     if event == "GUILD_ROSTER_UPDATE" then U.Try(Vote, "Event", event) end  -- the old list goes first: the tour's question reads the new one
     U.Try(Test, "Event", event)
+    U.Try(ns.Check, "Event", event)
     if event == "ZONE_CHANGED_NEW_AREA" then return end
   end
   if search.running and (event == "ADDON_ACTION_BLOCKED" or event == "ADDON_ACTION_FORBIDDEN") and plain(first) == "SlowPatrolRaidTools"

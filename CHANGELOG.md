@@ -5,6 +5,10 @@
 - Options is one page, its parts in a row at the top
 - The page Addon is gone: `/sp check` says what your game lacks, the Paste button stands at the top
 
+**Is everybody up to date?**
+- A pop-up says when a newer version is out, with the address to get it (`/sp update` shows it again)
+- Officers: the window Addon check names who in the raid has no addon or an older version (`/sp who`, a line on Overview, the list Windows)
+
 **Loot masters**
 - Game crashed? Votes that were not awarded yet come back from the raiders' addons and run again for a moment
 

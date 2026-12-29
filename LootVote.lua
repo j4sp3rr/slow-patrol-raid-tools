@@ -1471,7 +1471,7 @@ end
 
 -- ---------------------------------------------------------------- who has the addon
 
-local asking, answering
+local answering
 
 local function ownVersion()
   if not has(C_AddOns, "GetAddOnMetadata") then return "?" end
@@ -1480,6 +1480,7 @@ local function ownVersion()
   return type(v) == "string" and v:match("^%S+$") or "?"
 end
 V.Version = ownVersion
+function V.Shared() return main end  -- what SlowPatrol.lua shares, for Check.lua
 
 -- "Q v" and "A <version>" on the hidden raid channel ("Q" alone is LootHand.lua's own question); it passes them on. A pug cannot tell who is an officer, so anyone in the
 -- raid is answered
@@ -1494,62 +1495,16 @@ function V.Who(text, channel, sender)
       V.Send(V.HAND, "A " .. ownVersion(), "RAID", nil, "whoA")
     end
     C_Timer.After(math.random() * 3, function() U.Try({ go = answer }, "go") end)  -- not all of the raid at once
-  elseif asking then
+  else
     local v = text:match("^A (%S+)$")
-    if v then asking.got[from] = v end
+    if v then U.Try(ns.Check, "Answer", from, v) end
   end
 end
 
-local function tellWho()
-  local heard_ = asking
-  asking = nil
-  if heard_.locked or V.Locked() then
-    V.who = { "A boss fight blocked the chat meanwhile: ask again after the fight." }
-    return print("SlowPatrol: a boss fight blocked the chat meanwhile: /sp who again after the fight.")
-  end
-  local with, without, offline, hidden, me = {}, {}, {}, 0, V.Me()
-  for _, unit in ipairs(main.groupUnits()) do
-    local name, secret = main.unitName(unit)
-    if secret then
-      hidden = hidden + 1
-    elseif name then
-      local v = name == me and ownVersion() or heard_.got[name]
-      if v then with[#with + 1] = name .. " " .. v
-      elseif main.plain(UnitIsConnected(unit)) == false then offline[#offline + 1] = name
-      else without[#without + 1] = name end
-    end
-  end
-  V.who = {}  -- the same for the Addon page, in its words
-  local function line(words, list, short)
-    table.sort(list)
-    if #list == 0 then return end
-    print("SlowPatrol: " .. words .. ": " .. table.concat(list, ", ") .. ".")
-    V.who[#V.who + 1] = (short or words) .. ": " .. table.concat(list, ", ")
-  end
-  line("With the addon", with)
-  line("Without the addon, or with an old version", without, "No answer")
-  line("Offline, not known", offline)
-  if #without == 0 and #offline == 0 and hidden == 0 then print("SlowPatrol: everybody in the raid has the addon.") end
-  if hidden > 0 then
-    print("SlowPatrol: " .. hidden .. " names the game hides, not known.")
-    V.who[#V.who + 1] = hidden .. " names the game hides, not known"
-  end
-  U.Try(V.hub, "Paint")
-end
-function V.Asking() return asking ~= nil end
-
+-- /sp who: the officers' window "Addon check" (Check.lua)
 function V.AskWho()
-  local function no(why) print("SlowPatrol: " .. why) end
-  if not V.Officer(V.Me()) then return no("only officers ask who has the addon") end
-  if V.Tour("Ask who has the addon would ask every raider's addon for its version") then return end
-  if not V.InRaid() then return no("you are not in a raid group") end
-  if V.Locked() then return no("chat is locked in a boss fight: ask after the fight") end
-  if not has(C_ChatInfo, "SendAddonMessage") then return no(V.Lacks("put")) end
-  if asking then return end
-  asking = { got = {} }
-  V.Send(V.HAND, "Q v", "RAID", nil, "whoQ")
-  no("asking the raid who has the addon, 5 seconds.")
-  C_Timer.After(5, function() U.Try({ go = tellWho }, "go") end)
+  if not V.InRaid() then return print("SlowPatrol: you are not in a raid group") end
+  U.Try(ns.Check, "Open")
 end
 
 -- who has the addon: any message of ours says so, and who was asked once and said nothing has not. Raid chat says only what they need
@@ -1767,6 +1722,12 @@ end
 local function voteMessage(text, channel, sender)
   if not V.InGuild() then return end
   local me = V.Me()
+  local kind, version = text:match("^V([?!]) (%S+)$")  -- is a newer version out (Check.lua)
+  if kind then
+    local from = channel == "GUILD" and V.Resolve(sender, V.Guild())
+    if from and from ~= me then U.Try(ns.Check, "Version", kind, version, from) end
+    return
+  end
   local open = L.ReadOpen(text)
   if open then
     local from = V.Resolve(sender, V.Guild())
@@ -2047,7 +2008,7 @@ local function watch()  -- the lock comes and goes without an event: the windows
   C_Timer.After(1, watch)
   siteData()
   local is = U.Try(V, "Locked") and true or false
-  if is and asking then asking.locked = true end
+  if is then U.Try(ns.Check, "Locked") end
   if is == wasLocked then return end
   wasLocked = is
   U.Try(V, "PaintVotes")

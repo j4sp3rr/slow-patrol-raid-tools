@@ -23,6 +23,7 @@ LootNight.lua
 Pug.lua
 LootHand.lua
 LootPick.lua
+Check.lua
 LootTest.lua
 Hub.lua
 SlowPatrol.lua

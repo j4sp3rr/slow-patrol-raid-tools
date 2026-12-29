@@ -1,0 +1,453 @@
+-- Who in the raid lacks the addon (the officers' window "Addon check"), and whether a newer version is out (everybody's pop-up).
+-- Nothing here goes to chat or to raiders, and neither window of the check opens by itself.
+local _, ns = ...
+local U, V = ns.UI, ns.LootVote
+if not (V and V.Shared) then return end  -- the loot part did not load, or is another version
+local T = U.T
+local C = {}
+ns.Check = C
+local DOT = " \194\183 "
+local URL = "https://www.curseforge.com/wow/addons/slow-patrol-raid-tools"
+local EVERY, JOINED, ANSWERS = 300, 10, 5
+local ROW, ROWS, WIDE = 28, 12, 440
+local TOP = 108  -- where the list begins: nothing above it moves
+
+-- ---------------------------------------------------------------- versions
+
+-- only a released number counts: "1.1.2 staging" and whatever else is no number to compare
+local function number(v)
+  local a, b, c = tostring(v):match("^(%d+)%.(%d+)%.(%d+)$")
+  if a then return tonumber(a) * 1e8 + tonumber(b) * 1e4 + tonumber(c) end
+end
+
+local function own()
+  local v = V.Version()
+  return number(v) and v or nil
+end
+
+local function db()
+  SlowPatrolDB.check = type(SlowPatrolDB.check) == "table" and SlowPatrolDB.check or {}
+  local d = SlowPatrolDB.check
+  d.skip = type(d.skip) == "table" and d.skip or {}
+  return d
+end
+-- to read: nothing is made in the saved file before there is something to keep
+local function kept() return type(SlowPatrolDB.check) == "table" and SlowPatrolDB.check or { skip = {} } end
+
+-- ---------------------------------------------------------------- the check of the raid
+
+local answers = {}  -- name -> what their addon said in this session
+local result, asking, win
+local wasRaid = false  -- this session saw a raid: leaving it ends the skips
+
+-- there is something to ask: an officer, in a raid with somebody of the guild
+local function due()
+  if not V.InGuild() or not V.InRaid() or not V.Officer(V.Me()) then return false end
+  local guild, me = V.Guild(), V.Me()
+  for _, unit in ipairs(C.units()) do
+    local name = C.name(unit)
+    if name and name ~= me and guild and guild[name] then return true end
+  end
+  return false
+end
+
+local function judge()
+  local guild, me, skip = V.Guild(), V.Me(), kept().skip or {}
+  local r = { at = date("%H:%M", V.Now()), members = 0, have = 0, missing = {}, older = {}, skipped = {}, pugs = 0, offline = 0, hidden = 0 }
+  local newest, here = number(own()), {}
+  for _, unit in ipairs(C.units()) do
+    local name, secret = C.name(unit)
+    if secret then
+      r.hidden = r.hidden + 1
+    elseif name and name ~= me and guild and not guild[name] then
+      r.pugs = r.pugs + 1
+    elseif name and name ~= me and C.offline(unit) then
+      r.offline = r.offline + 1
+    elseif name then
+      local v = name == me and V.Version() or answers[name]
+      here[#here + 1] = { name = name, v = v }
+      if number(v) and (not newest or number(v) > newest) then newest, r.newest = number(v), v end
+    end
+  end
+  r.newest = r.newest or own()
+  for _, p in ipairs(here) do
+    r.members = r.members + 1
+    if p.v then r.have = r.have + 1 end
+    local old = p.v and number(p.v) and newest and number(p.v) < newest
+    if (not p.v or old) and skip[p.name] then
+      r.skipped[#r.skipped + 1] = { name = p.name, says = p.v or "no answer" }
+    elseif not p.v then
+      r.missing[#r.missing + 1] = { name = p.name, says = "no answer" }
+    elseif old then
+      r.older[#r.older + 1] = { name = p.name, says = p.v }
+    end
+  end
+  for _, list in ipairs({ r.missing, r.older, r.skipped }) do
+    table.sort(list, function(a, b) return a.name < b.name end)
+  end
+  return r
+end
+
+local function changed()
+  if win and win:IsShown() then C.Paint() end
+  U.Try(V.hub, "Paint")
+end
+
+local function finish()
+  if not asking then return end
+  local locked = asking.locked or V.Locked()
+  asking = nil
+  if not locked and V.InRaid() then result = judge() end
+  changed()
+end
+local function answered() U.Try({ go = finish }, "go") end
+
+-- now: by the button or the command; else by itself, and only when there is somebody to ask
+function C.Ask()
+  if asking or V.testing or V.Locked() or not due() then return end
+  asking, wasRaid = {}, true
+  V.Send(V.HAND, "Q v", "RAID", nil, "whoQ")
+  C_Timer.After(ANSWERS, answered)
+  changed()
+end
+
+-- "A <version>" from somebody in the group, asked by this addon or another's
+function C.Answer(from, v)
+  answers[from] = v
+  C.Heard(from, v)
+  if result and not asking then
+    for i, p in ipairs(result.missing) do  -- answered meanwhile: off the list at once
+      if p.name == from then
+        table.remove(result.missing, i)
+        result.have = result.have + 1
+        return changed()
+      end
+    end
+  end
+end
+
+function C.Skip(name, on)
+  db().skip[name] = on or nil
+  if result then
+    local at = result.at
+    result = judge()
+    result.at = at
+  end
+  changed()
+end
+
+-- ---------------------------------------------------------------- the window
+
+local function why()
+  if not V.InRaid() then return "you are not in a raid group" end
+  if V.Locked() then return V.LOCK end
+  if asking then return "Still asking" end
+  if V.Lacks("put") then return V.Lacks("put") end
+  if not V.testing and not due() then return "nobody else of the guild is here" end
+end
+
+local function make()
+  win = V.Window("SlowPatrolCheck", "checkWindow", "DIALOG", 420, -160)
+  V.Title(win, "Addon check")
+  local function text(height, hex, y, wide, wrap)
+    local t = U.Text(win, height, hex, wrap)
+    t:SetPoint("TOPLEFT", T.pad, -y)
+    t:SetWidth(wide)
+    return t
+  end
+  win.when = text(T.body, T.white, 40, WIDE - 140)
+  win.note = text(T.small, T.why, 58, WIDE - 140, true)
+  win.now = U.Button(win, "Check now", function()
+    if V.Tour("Ask who has the addon would ask every raider's addon for its version") then return end
+    C.Ask()
+  end)
+  win.now:SetPoint("TOPRIGHT", -T.pad, -40)
+  win.has = text(T.body, T.head, TOP - 18, WIDE - 2 * T.pad)
+  win.not_ = text(T.small, T.why, TOP, WIDE - 2 * T.pad)
+  win.scroll = U.Scroll(win)
+  win.scroll:SetPoint("TOPLEFT", T.pad, -(TOP + 20))
+  win.list = CreateFrame("Frame", nil, win.scroll)
+  win.list:SetSize(WIDE - 2 * T.pad - 22, 1)
+  win.scroll:SetScrollChild(win.list)
+  win.rows = {}
+end
+
+local function row(i)
+  local r = win.rows[i]
+  if r then return r end
+  r = { name = U.Text(win.list, T.body, T.white), says = U.Text(win.list, T.body, T.why) }
+  r.name:SetSize(150, 17)
+  r.says:SetSize(96, 17)
+  r.button = U.Button(win.list, "Skip this raid", function(self) C.Skip(self.who, self.skips) end)
+  r.button:SetSize(120, 24)
+  win.rows[i] = r
+  return r
+end
+
+function C.Paint()
+  if not (win and win:IsShown()) then return end
+  local r = not V.testing and result or nil  -- the tour shows no real name
+  win.when:SetText(asking and "Checking, " .. ANSWERS .. " seconds" or r and "Checked " .. r.at or "Not checked")
+  win.note:SetText(not V.InRaid() and "You are not in a raid group." or V.Locked() and "A boss fight is going on: checks again after the fight."
+    or asking and r and "The lists below are from " .. r.at .. "." or "Again when somebody joins and every 5 minutes, not in a boss fight.")
+  local no = why()
+  U.Able(win.now, no)
+  local head, skipped, n, y = "", {}, 0, 0
+  if r then
+    head = r.have == r.members and ("All %d guild members here have the addon"):format(r.members)
+      or ("%d of %d guild members here have the addon"):format(r.have, r.members)
+    if r.pugs > 0 then skipped[#skipped + 1] = r.pugs .. (r.pugs == 1 and " pug" or " pugs") end
+    if r.offline > 0 then skipped[#skipped + 1] = r.offline .. " offline" end
+    if r.hidden > 0 then skipped[#skipped + 1] = r.hidden .. (r.hidden == 1 and " name" or " names") .. " the game hides" end
+  end
+  win.has:SetText(head)
+  win.not_:SetText(#skipped > 0 and "Not counted: " .. table.concat(skipped, DOT) or "")
+  local function add(title, list, button, on)
+    if #list == 0 then return end
+    n = n + 1
+    local r_ = row(n)
+    r_.name:SetText(title)
+    U.Ink(r_.name, T.label)
+    r_.name:SetWidth(WIDE - 2 * T.pad - 22)
+    r_.name:SetPoint("TOPLEFT", 0, -(y + 7))
+    r_.name:Show()
+    r_.says:Hide()
+    r_.button:Hide()
+    y = y + ROW
+    for _, p in ipairs(list) do
+      n = n + 1
+      local line = row(n)
+      line.name:SetText(p.name)
+      U.Ink(line.name, T.white)
+      line.name:SetWidth(150)
+      line.name:SetPoint("TOPLEFT", 0, -(y + 6))
+      line.says:SetText(p.says)
+      line.says:SetPoint("TOPLEFT", 156, -(y + 6))
+      line.button.who, line.button.skips = p.name, on
+      line.button:SetText(button)
+      line.button:ClearAllPoints()
+      line.button:SetPoint("TOPLEFT", 256, -(y + 2))
+      line.name:Show()
+      line.says:Show()
+      line.button:Show()
+      y = y + ROW
+    end
+  end
+  if r then
+    add(("No answer from the addon (%d)"):format(#r.missing), r.missing, "Skip this raid", true)
+    add(("Older version (%d)%s"):format(#r.older, r.newest and DOT .. "newest seen " .. r.newest or ""), r.older, "Skip this raid", true)
+    add(("Skipped for this raid (%d)"):format(#r.skipped), r.skipped, "Check again", nil)
+  end
+  for i = n + 1, #win.rows do
+    for _, part in pairs(win.rows[i]) do part:Hide() end
+  end
+  if r and n == 0 then
+    n = 1
+    local r_ = row(1)
+    r_.name:SetText("Nobody missing.")
+    U.Ink(r_.name, T.why)
+    r_.name:SetWidth(WIDE - 2 * T.pad - 22)
+    r_.name:SetPoint("TOPLEFT", 0, -7)
+    r_.name:Show()
+    y = ROW
+  end
+  local high = math.min(y, ROWS * ROW)
+  win.list:SetHeight(math.max(1, y))
+  win.scroll:SetSize(WIDE - 2 * T.pad - 22, math.max(1, high))
+  win:SetSize(WIDE, TOP + 20 + high + T.pad)
+end
+
+function C.Open()
+  if not V.Officer(V.Me()) then return print("SlowPatrol: only officers ask who has the addon") end
+  if not win then make() end
+  win:Show()
+  if win.Raise then win:Raise() end
+  C.Ask()
+  C.Paint()
+end
+
+function C.Shown() return win and win:IsShown() and true or false end
+
+-- the Overview line: two lines of words, or nil for who is no officer
+function C.Summary()
+  if not V.Officer(V.Me()) then return end
+  if not V.InRaid() then return "You are not in a raid now", "" end
+  local r = not V.testing and result or nil
+  if not r then return "Not checked yet", "" end
+  local words = {}
+  if #r.missing > 0 then words[#words + 1] = #r.missing .. " without the addon" end
+  if #r.older > 0 then words[#words + 1] = #r.older .. " older" end
+  return #words > 0 and table.concat(words, DOT) or "Everybody here has the addon", ("of %d here"):format(r.members) .. DOT .. "checked " .. r.at
+end
+
+function C.State()
+  return result and #result.missing > 0 and #result.missing .. " without the addon" or C.Shown() and "open" or "closed"
+end
+
+-- ---------------------------------------------------------------- a newer version
+
+local told = {}  -- version -> the guild members who named it
+local heardBy  -- the highest version somebody else answered with, while this player's answer waits
+local pop
+
+local function newer()
+  local d, mine = kept(), number(own())
+  if mine and d.newer and number(d.newer) and number(d.newer) > mine then return d.newer end
+end
+C.Newer = newer
+
+function C.Line()
+  local v = newer()
+  if v then return ("Version %s is out, you have %s. /sp update says where to get it."):format(v, own()) end
+end
+
+local function fighting() return type(InCombatLockdown) == "function" and InCombatLockdown() or V.Locked() end
+
+local function popup()
+  local v = newer()
+  if not v then return end
+  if not pop then
+    pop = V.Window("SlowPatrolUpdate", "updateWindow", "DIALOG", 0, 80, "CENTER", true)
+    V.Title(pop, "Update")
+    local function text(height, hex, y)
+      local t = U.Text(pop, height, hex, true)
+      t:SetPoint("TOPLEFT", T.pad, -y)
+      t:SetWidth(WIDE - 2 * T.pad)
+      return t
+    end
+    pop.says = text(T.body, T.head, 40)
+    text(T.small, T.why, 62):SetText("Get it with the CurseForge app, or from the address below. The game cannot open a web page: copy the address into your browser.")
+    pop.field = U.Field(pop)
+    pop.field:SetPoint("TOPLEFT", T.pad, -100)
+    pop.field:SetSize(WIDE - 2 * T.pad, T.high)
+    U.On(pop.field, "OnTextChanged", function(self)  -- typing cannot spoil the address
+      if self:GetText() ~= URL then
+        self:SetText(URL)
+        self:HighlightText()
+      end
+    end)
+    U.On(pop.field, "OnEscapePressed", function() U.Shut(pop) end)
+    text(T.small, T.why, 130):SetText("The address is selected. Press Ctrl+C.")
+    text(T.small, T.why, 148):SetText("Shown at most once a day until you have the new version. The Overview page says it the rest of the time.")
+    local close = U.Button(pop, "Close", function() U.Shut(pop) end)
+    close:SetPoint("TOPRIGHT", -T.pad, -184)
+    pop:SetSize(WIDE, 184 + T.high + T.pad)
+  end
+  pop.says:SetText(("Version %s is out. You have %s."):format(v, own()))
+  pop:Show()
+  pop.field:SetText(URL)
+  pop.field:SetFocus()
+  pop.field:HighlightText()
+  db().day = date("%Y-%m-%d", V.Now())
+end
+
+local waiting
+local function offer()
+  waiting = false
+  if not newer() or V.testing or kept().day == date("%Y-%m-%d", V.Now()) then return end
+  if fighting() then
+    waiting = true
+    return C_Timer.After(10, offer)
+  end
+  popup()
+end
+
+function C.Update()
+  if newer() then return popup() end
+  print("SlowPatrol: no newer version has been seen. You have " .. V.Version() .. ".")
+end
+
+-- somebody of the guild has this version. One changed addon must not send everybody a false "newer": an officer's word counts,
+-- or two members naming the same number
+function C.Heard(from, v)
+  local n, mine = number(v), number(own())
+  if not n or not mine or n <= mine or from == V.Me() then return end
+  local guild = V.Guild()
+  if not (guild and guild[from]) then return end
+  told[v] = told[v] or {}
+  told[v][from] = true
+  local count = 0
+  for _ in pairs(told[v]) do count = count + 1 end
+  if not V.Officer(from) and count < 2 then return end
+  if newer() and number(newer()) >= n then return end
+  db().newer, db().day = v, nil
+  changed()
+  if not waiting then
+    waiting = true
+    C_Timer.After(1, offer)
+  end
+end
+
+-- "V? <version>": somebody logged in and asks. "V! <version>": an answer, by somebody newer
+function C.Version(kind, v, from)
+  local mine = own()
+  if not mine or not number(v) then return end
+  if kind == "!" then
+    if not heardBy or number(v) > heardBy then heardBy = number(v) end
+    return C.Heard(from, v)
+  end
+  C.Heard(from, v)
+  if number(mine) <= number(v) then return end
+  heardBy = nil
+  C_Timer.After(math.random() * 10, function()  -- one answer is enough
+    if heardBy and heardBy >= number(mine) then return end
+    V.Send(V.VOTE, "V! " .. mine, "GUILD", nil, "version")
+  end)
+end
+
+-- ---------------------------------------------------------------- the game
+
+function C.units() return V.Shared() and V.Shared().groupUnits() or {} end
+function C.name(unit) return V.Shared().unitName(unit) end
+function C.offline(unit) return V.Shared().plain(UnitIsConnected(unit)) == false end
+function C.Locked()
+  if asking then asking.locked = true end
+end
+
+local known, soon = {}, false
+local function joined()
+  soon = false
+  U.Try(C, "Ask")
+end
+
+local function roster()
+  local raid = IsInRaid() and true or false
+  if wasRaid and not raid then
+    kept().skip, result, known, answers = {}, nil, {}, {}
+  end  -- the raid is over
+  wasRaid = raid
+  if not raid then return changed() end
+  local new = false
+  for _, unit in ipairs(C.units()) do
+    local name = C.name(unit)
+    if name and not known[name] then known[name], new = true, true end
+  end
+  if new and not soon then
+    soon = true
+    C_Timer.After(JOINED, joined)
+  end
+end
+
+local function every()
+  C_Timer.After(EVERY, every)
+  U.Try(C, "Ask")
+end
+
+local function hello()
+  local mine = own()
+  if mine and V.InGuild() and not V.testing then V.Send(V.VOTE, "V? " .. mine, "GUILD", nil, "version") end
+  offer()
+end
+
+local started
+function C.Event(event)
+  if not SlowPatrolDB then return end
+  if event == "GROUP_ROSTER_UPDATE" then return roster() end
+  if event ~= "PLAYER_ENTERING_WORLD" or started then return end
+  started, wasRaid = true, IsInRaid() and true or false
+  C_Timer.After(EVERY, every)
+  C_Timer.After(math.random(10, 30), hello)  -- not the whole guild at once
+  C_Timer.After(30, function()
+    if not IsInRaid() then kept().skip = {} end
+  end)
+end

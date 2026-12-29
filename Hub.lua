@@ -452,6 +452,8 @@ local WINDOWS = {
   notes = { label = "Notes", state = function() local f = Raid and try(Raid, "Facts") return f and f.notes or "not loaded" end },
   order = { label = "Tank order", frame = "SlowPatrolTanks", state = function() return try(Raid, "OrderShown") and "open" or "closed" end,
     open = function() try(Raid, "OpenOrder") end },
+  check = { label = "Addon check", frame = "SlowPatrolCheck", state = function() return try(ns.Check, "State") or "not loaded" end,
+    open = function() try(ns.Check, "Open") end },
   main = { label = "Main window", frame = "SlowPatrolFrame", state = function() return ns.Main.Shown() and "open" or "closed" end,
     open = function() ns.Main.Show() end },
 }
@@ -479,6 +481,7 @@ function H.Windows(anchor)
   end
   if now.lead then keys[#keys + 1] = { key = "notes", label = WINDOWS.notes.label } end
   if now.lead or try(Raid, "Asked") then keys[#keys + 1] = { key = "order", label = WINDOWS.order.label } end
+  if now.officer and ns.Check then keys[#keys + 1] = { key = "check", label = WINDOWS.check.label } end
   keys[#keys + 1] = { key = "main", label = WINDOWS.main.label }
   local options = {}
   for i, d in ipairs(keys) do
@@ -701,18 +704,35 @@ local function buildTonight()
       f.facts[i][3]:SetWordWrap(true)
     end
   end
-  local y = 8 + #FACTS * FACT + 24
+  local y = 8 + #FACTS * FACT
   local room = content - x - T.pad
+  -- the officers' ninth line: who lacks the addon (Check.lua)
+  f.addon = { text(f, T.body, T.label, x, y, DT - 6), text(f, T.body, T.white, x + DT, y, room - DT - 110),
+    text(f, T.small, T.why, x + DT, y + 17, room - DT - 110) }
+  f.addon[1]:SetText("Addon")
+  f.check = U.Button(f, "Addon check", function() try(ns.Check, "Open") end)
+  f.check:SetPoint("TOPRIGHT", -T.pad, -y)
   local rule = U.Line(f, T.rule)
-  rule:SetPoint("TOPLEFT", x, -y)
-  rule:SetPoint("TOPRIGHT", -T.pad, -y)
-  f.what = { text(f, T.small, T.label, x, y + 6, room), text(f, T.body, T.white, x, y + 22, room), text(f, T.body, T.white, x, y + 40, room),
-    text(f, T.small, T.why, x, y + 58, room) }
+  f.what = { text(f, T.small, T.label, x, 0, room), text(f, T.body, T.white, x, 0, room), text(f, T.body, T.white, x, 0, room),
+    text(f, T.small, T.why, x, 0, room) }
   f.to = U.Button(f, "Show in Loot", function()
     picked = f.to.goes
     H.Go("loot")
   end)
-  f.to:SetPoint("TOPLEFT", x, -(y + 76))
+  -- what is chosen in the list: under the lines, one lower for an officer
+  function f.place(more)
+    local top = y + (more and FACT or 0) + 24
+    rule:ClearAllPoints()
+    rule:SetPoint("TOPLEFT", x, -top)
+    rule:SetPoint("TOPRIGHT", -T.pad, -top)
+    for i, t in ipairs(f.what) do
+      t:ClearAllPoints()
+      t:SetPoint("TOPLEFT", x, -(top + ({ 6, 22, 40, 58 })[i]))
+    end
+    f.to:ClearAllPoints()
+    f.to:SetPoint("TOPLEFT", x, -(top + 76))
+  end
+  f.place(false)
   return f
 end
 
@@ -782,6 +802,14 @@ local function paintTonight(f)
     f.facts[i][2]:SetText(words[1])
     f.facts[i][3]:SetText(words[2])
   end
+  local words_, more
+  if ns.Check then words_, more = try(ns.Check, "Summary") end
+  for i, t in ipairs(f.addon) do
+    show(t, words_ ~= nil)
+    if i > 1 and words_ then t:SetText(i == 2 and words_ or more) end
+  end
+  show(f.check, words_ ~= nil)
+  f.place(words_ ~= nil)
   local picked_ = found
   found = found or lines[#lines]  -- nothing chosen: the newest line, so that no part is empty
   local shown = found and chosenWords(c, found) or { "Bosses, votes and awards of the night show here.", "", "" }
@@ -1293,6 +1321,7 @@ local function paintReason()
     for _, line in ipairs(H.Reasons(greys())) do parts[#parts + 1] = line end
   end
   if (current == "bosses" or current == "loot") and V and try(V, "Locked") then parts[#parts + 1] = "! " .. V.LOCK end
+  if current == "tonight" and not boxed and #parts == 0 and ns.Check then calm = calm or try(ns.Check, "Line") end
   calm = calm or V and V.testing and "Tutorial: invented people, nothing is sent or kept." or nil
   local words_ = #parts > 0 and table.concat(parts, #parts > 2 and "  " or "\n") or calm or ""
   reason:SetText(words_)
