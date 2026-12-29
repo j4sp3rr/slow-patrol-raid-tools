@@ -5,6 +5,7 @@
 - Boss bar: the buttons stand in three straight columns where they fit, the tank buttons fill their line, Windows and All are equally wide and their text is level with them. A list button's edge lights up under the mouse
 - Drag the arrow in the lower right corner of Standings to show more or fewer lines, of Raid control to make it taller
 - Drag the arrow in the lower right corner of the main window to make it wider or taller: more lines in its lists, longer messages in Recruit. Options, General: First sizes puts every window back. The tour has a line about it
+- The frame of the paste and copy box keeps its lines right when the Size changes
 
 **Raid leaders**
 - When the website's text names its raid leaders, Bosses, Recruit and the Boss bar are for them only, alts included. Raid assist or officer rank alone no longer opens them, and the option "Raid lead pages" is gone. Tanks still get the tank question, everybody their assignments

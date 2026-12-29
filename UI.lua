@@ -43,7 +43,7 @@ U.T = T
 local DIR, SLICE = "Interface\\AddOns\\SlowPatrolRaidTools\\textures\\", 3
 local BODY = "Fonts\\ARIALN.TTF"  -- the game's own chat font; titles are in its standard font
 local MIN, MAX = 0.8, 1.6
-local windows, thin = {}, {}
+local windows, thin, boxes = {}, {}, {}
 local size = 1
 
 local function rgb(hex)
@@ -423,7 +423,9 @@ function U.BoxFrame(parent)
     lines[i]:SetPoint(ends[1])
     lines[i]:SetPoint(ends[2])
   end
+  boxes[#boxes + 1] = f
   function f:Picked(on)
+    self.on = on
     ground:SetColorTexture(rgb(on and T.picked or T.field))
     for i, line in ipairs(lines) do
       local set, wide = i > 2 and "SetWidth" or "SetHeight", on and 2 or 1
@@ -1147,5 +1149,6 @@ function U.Scale(new)
     if w.displaced and w:IsShown() then U.Clear(w) end  -- only what the rule had moved: the others stay where they were opened
   end
   for t in pairs(thin) do thinner(t) end
+  for _, f in ipairs(boxes) do f:Picked(f.on) end  -- its lines are not in that list: they get thicker with the cursor
   return size
 end
