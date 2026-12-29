@@ -1,19 +1,16 @@
 # 1.1.1
 
 **Everyone**
-- A button that opens a list has its arrow in a part of its own, turned over while the list is open
-- Boss bar: all buttons equally wide on one grid, with shorter words (Post, Groups, Invite, Ask tanks, Ready check, Pull); the whole words show under the mouse. The tanks have a line of their own. A list button's edge lights up under the mouse
-- Drag the small squares in the lower right corner of Standings or Raid control to make the window wider or taller
-- Drag the small squares in the lower right corner of the main window to make it wider or taller: more lines in its lists, longer messages in Recruit. Options, General: First sizes puts every window back. The tour has a line about it
-- The frame of the paste and copy box keeps its lines right when the Size changes
+- A button that opens a list now shows an arrow, turned over while the list is open
+- Make the main window, Raid control and Standings wider or taller: drag the small squares in the lower right corner. Options, General: First sizes puts them back
+- Boss bar: equal buttons with shorter words; hold the mouse over one for the whole words
 
 **Raid leaders**
-- When the website's text names its raid leaders, Bosses, Recruit and the Boss bar are for them only, alts included. Raid assist or officer rank alone no longer opens them, and the option "Raid lead pages" is gone. Tanks still get the tank question, everybody their assignments
+- If the website's text names its raid leaders, Bosses, Recruit and the Boss bar are for them only, alts included. Raid assist or officer rank alone no longer opens them, and "Raid lead pages" is gone. Tanks still get the tank question, everybody their assignments
 - Without such names in the text, nothing changes
-- Recruit: the zone and the raid are two lists at the right. Every zone keeps its pasted text, and with two raids you pick Raid 1 or Raid 2. All raids is gone
-- Recruit: the players a search found stay with their zone. Picking another zone shows that zone's own last search
-- The paste and copy box takes the cursor back from a click anywhere in it
-- The paste and copy box has a frame that shows whether it has the cursor, and an empty one says what to press
+- Recruit: pick the zone and the raid from two lists. Each zone keeps its pasted text and its last search. All raids is gone
+- Recruit: **1 Search** is grey when the zone is not in the game's raid list
+- The paste and copy box shows whether it has the cursor, takes it back on a click, and says what to press when empty
 
 **Loot masters**
 - Closed votes of the evening stay on the Loot page after a /reload
