@@ -15,10 +15,14 @@ local TOP = 108  -- where the list begins: nothing above it moves
 
 -- ---------------------------------------------------------------- versions
 
--- only a released number counts: "1.1.2 staging" and whatever else is no number to compare
+-- only a released number counts: three parts of up to three digits, no leading zero. "1.1.2 staging" and whatever else is none
 local function number(v)
-  local a, b, c = tostring(v):match("^(%d+)%.(%d+)%.(%d+)$")
-  if a then return tonumber(a) * 1e8 + tonumber(b) * 1e4 + tonumber(c) end
+  local a, b, c = tostring(v):match("^(%d%d?%d?)%.(%d%d?%d?)%.(%d%d?%d?)$")
+  if not a then return end
+  for _, p in ipairs({ a, b, c }) do
+    if p ~= "0" and p:sub(1, 1) == "0" then return end
+  end
+  return tonumber(a) * 1e6 + tonumber(b) * 1e3 + tonumber(c)
 end
 
 local pretend  -- practice only: a version for a build whose own one is no number (Staging)
@@ -44,6 +48,36 @@ local answers = {}  -- name -> what their addon said in this session
 local told = {}  -- version -> the guild members who named it
 local result, asking, win
 local wasRaid = false  -- this session saw a raid: leaving it ends the skips
+local locked, owed = false, false  -- a boss fight is on; a check waits for its end
+
+-- One changed addon must not make anybody believe a false "newer": a number passes when an officer named it or a higher one,
+-- or two different members did. -> is that so for these names
+local function enough(names)
+  local count = 0
+  for name in pairs(names) do
+    if V.Officer(name) then return true end
+    count = count + 1
+  end
+  return count >= 2
+end
+
+-- the highest version that passes -> its words, its number
+local function passed()
+  local best, at
+  for v in pairs(told) do
+    local n = number(v)
+    if not at or n > at then
+      local names = {}
+      for other, who in pairs(told) do
+        if number(other) >= n then
+          for name in pairs(who) do names[name] = true end
+        end
+      end
+      if enough(names) then best, at = v, n end
+    end
+  end
+  return best, at
+end
 
 -- there is something to ask: an officer, in a raid with somebody of the guild
 local function due()
@@ -60,6 +94,9 @@ local function judge()
   local guild, me, skip = V.Guild(), V.Me(), kept().skip or {}
   local r = { at = date("%H:%M", V.Now()), members = 0, have = 0, missing = {}, older = {}, skipped = {}, pugs = 0, offline = 0, hidden = 0 }
   local newest, here = number(own()), {}
+  local best, at = passed()
+  r.newest = own()
+  if at and (not newest or at > newest) then newest, r.newest = at, best end
   for _, unit in ipairs(C.units()) do
     local name, secret = C.name(unit)
     if secret then
@@ -71,10 +108,8 @@ local function judge()
     elseif name then
       local v = name == me and V.Version() or answers[name]
       here[#here + 1] = { name = name, v = v }
-      if number(v) and (not newest or number(v) > newest) then newest, r.newest = number(v), v end
     end
   end
-  r.newest = r.newest or own()
   for _, p in ipairs(here) do
     r.members = r.members + 1
     if p.v then r.have = r.have + 1 end
@@ -100,16 +135,26 @@ end
 
 local function finish()
   if not asking then return end
-  local locked = asking.locked or V.Locked()
+  local cut = asking.locked or V.Locked()
   asking = nil
-  if not locked and V.InRaid() then result = judge() end
+  if cut then
+    owed = true
+    C.Locked()
+  elseif V.InRaid() then
+    result = judge()
+  end
   changed()
 end
 local function answered() U.Try({ go = finish }, "go") end
 
 -- now: by the button or the command; else by itself, and only when there is somebody to ask
 function C.Ask()
-  if asking or V.testing or V.Locked() or not due() then return end
+  if asking or V.testing then return end
+  if V.Locked() then  -- once, a few seconds after the fight
+    owed = V.InRaid() and V.Officer(V.Me()) and true or false
+    return C.Locked()
+  end
+  if not due() then return end
   asking, wasRaid = {}, true
   V.Send(V.HAND, "Q v", "RAID", nil, "whoQ")
   C_Timer.After(ANSWERS, answered)
@@ -294,7 +339,6 @@ end
 
 -- ---------------------------------------------------------------- a newer version
 
-local heardBy  -- the highest version somebody else answered with, while this player's answer waits
 local pop
 
 local function newer()
@@ -325,8 +369,11 @@ local function popup()
     pop.says = text(T.body, T.head, 40)
     text(T.small, T.why, 62):SetText("Get it with the CurseForge app, or from the address below. The game cannot open a web page: copy the address into your browser.")
     pop.field = U.Field(pop)
-    pop.field:SetPoint("TOPLEFT", T.pad, -100)
-    pop.field:SetSize(WIDE - 2 * T.pad, T.high)
+    pop.field.holder:SetPoint("TOPLEFT", T.pad, -100)
+    pop.field.holder:SetSize(WIDE - 2 * T.pad, T.high)
+    -- it never takes the keyboard by itself: the player may be walking. A click selects the address
+    U.On(pop.field, "OnEditFocusGained", function(self) self:HighlightText() end)
+    U.On(pop.field, "OnMouseUp", function(self) self:HighlightText() end)
     U.On(pop.field, "OnTextChanged", function(self)  -- typing cannot spoil the address
       if self:GetText() ~= URL then
         self:SetText(URL)
@@ -334,7 +381,7 @@ local function popup()
       end
     end)
     U.On(pop.field, "OnEscapePressed", function() U.Shut(pop) end)
-    text(T.small, T.why, 130):SetText("The address is selected. Press Ctrl+C.")
+    text(T.small, T.why, 130):SetText("Click the address, then press Ctrl+C.")
     text(T.small, T.why, 148):SetText("Shown at most once a day until you have the new version. The Overview page says it the rest of the time.")
     local close = U.Button(pop, "Close", function() U.Shut(pop) end)
     close:SetPoint("TOPRIGHT", -T.pad, -184)
@@ -343,8 +390,6 @@ local function popup()
   pop.says:SetText(("Version %s is out. You have %s."):format(v, own()))
   pop:Show()
   pop.field:SetText(URL)
-  pop.field:SetFocus()
-  pop.field:HighlightText()
   db().day = date("%Y-%m-%d", V.Now())
 end
 
@@ -364,20 +409,18 @@ function C.Update()
   print("SlowPatrol: no newer version has been seen. You have " .. V.Version() .. ".")
 end
 
--- somebody of the guild has this version. One changed addon must not send everybody a false "newer": an officer's word counts,
--- or two members naming the same number
+-- somebody of the guild has this version
 function C.Heard(from, v)
-  local n, mine = number(v), number(own())
-  if not n or not mine or n <= mine or from == V.Me() then return end
+  if not number(v) or from == V.Me() then return end
   local guild = V.Guild()
   if not (guild and guild[from]) then return end
   told[v] = told[v] or {}
   told[v][from] = true
-  local count = 0
-  for _ in pairs(told[v]) do count = count + 1 end
-  if not V.Officer(from) and count < 2 then return end
-  if newer() and number(newer()) >= n then return end
-  db().newer, db().day = v, nil
+  local mine = number(own())
+  local best, at = passed()
+  if not (mine and at) or at <= mine then return end
+  if newer() and number(newer()) >= at then return end
+  db().newer, db().day = best, nil
   changed()
   if not waiting then
     waiting = true
@@ -385,20 +428,32 @@ function C.Heard(from, v)
   end
 end
 
--- "V? <version>": somebody logged in and asks. "V! <version>": an answer, by somebody newer
+-- "V? <version>": somebody logged in and asks, and so has the addon. "V! <version>": an answer, by somebody newer
+local pending, asked, others = false, 0, {}  -- my answer waits; the last question; who named my version or a higher one, and when
+-- whoever asks has been online for at least SINCE seconds (hello waits that long), so has heard what was said in them
+local SINCE = 10
 function C.Version(kind, v, from)
-  local mine = own()
-  if not mine or not number(v) then return end
+  local n = number(v)
+  if not n then return end
   if kind == "!" then
-    if not heardBy or number(v) > heardBy then heardBy = number(v) end
+    local mine, guild = number(own()), V.Guild()
+    if mine and n >= mine and guild and guild[from] then others[from] = GetTime() end
     return C.Heard(from, v)
   end
-  C.Heard(from, v)
-  if number(mine) <= number(v) then return end
-  heardBy = nil
-  C_Timer.After(math.random() * 10, function()  -- one answer is enough
-    if heardBy and heardBy >= number(mine) then return end
-    V.Send(V.VOTE, "V! " .. mine, "GUILD", nil, "version")
+  C.Answer(from, v)
+  local mine = number(own())
+  if not mine or mine <= n then return end
+  asked = GetTime()
+  if pending then return end
+  pending = true
+  C_Timer.After(math.random() * 10, function()  -- quiet only when the asker has heard enough to believe it
+    pending = false
+    local heard = {}
+    for name, at in pairs(others) do
+      if at >= asked - SINCE then heard[name] = true end
+    end
+    if enough(heard) then return end
+    V.Send(V.VOTE, "V! " .. own(), "GUILD", nil, "version")
   end)
 end
 
@@ -407,8 +462,27 @@ end
 function C.units() return V.Shared() and V.Shared().groupUnits() or {} end
 function C.name(unit) return V.Shared().unitName(unit) end
 function C.offline(unit) return V.Shared().plain(UnitIsConnected(unit)) == false end
+local function free()
+  if V.Locked() then return C_Timer.After(3, free) end
+  locked = false
+  if owed then
+    owed = false
+    C.Ask()
+  end
+  changed()
+end
+
+local function letGo()
+  if pop then pop.field:ClearFocus() end
+end
+
 function C.Locked()
   if asking then asking.locked = true end
+  if locked then return end
+  locked = true
+  letGo()
+  C_Timer.After(3, free)
+  changed()
 end
 
 local known, soon = {}, false
@@ -451,10 +525,11 @@ local started
 function C.Event(event)
   if not SlowPatrolDB then return end
   if event == "GROUP_ROSTER_UPDATE" then return roster() end
+  if event == "PLAYER_REGEN_DISABLED" then return letGo() end
   if event ~= "PLAYER_ENTERING_WORLD" or started then return end
   started, wasRaid = true, IsInRaid() and true or false
   C_Timer.After(EVERY, every)
-  C_Timer.After(math.random(10, 30), hello)  -- not the whole guild at once
+  C_Timer.After(math.random(SINCE, 30), hello)  -- not the whole guild at once
   C_Timer.After(30, function()
     if not IsInRaid() then kept().skip = {} end
   end)
