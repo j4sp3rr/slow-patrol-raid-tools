@@ -1060,6 +1060,9 @@ local function firstSizes(f, y)
 end
 
 local function paintOptions(f)
+  for _, x in ipairs(f.pasting or {}) do
+    if not role.listed or role.lead or role.officer then x:Show() else x:Hide() end
+  end
   if f.sizes then
     local any = U.Sized()
     U.Able(f.sizes, not any and "No window has another size" or nil)
@@ -1124,6 +1127,12 @@ local function general()
   end
   local f = buildOptions(list)
   firstSizes(f, BELOW + 44 * #list)
+  -- as on the old page Addon, for who has no button at the top too (no list of raid leaders yet)
+  local name = text(f, T.body, T.label, T.pad, BELOW + 44 * (#list + 1) + 5, 190)
+  name:SetText("Text from the website")
+  f.paste = U.Button(f, "Paste from the website", function() shell.paste() end)
+  f.paste:SetPoint("TOPLEFT", T.pad + U.OPTION_BUTTON, -(BELOW + 44 * (#list + 1)))
+  f.pasting = { name, f.paste }
   return f
 end
 
