@@ -11,6 +11,7 @@
 **Fixes**
 - Once you import the groups of a new raid, Overview and the tab Night show that raid, not the last one; the last raid stays one click away on Overview
 - The addon's own tooltips stay on the screen
+- Typing a price, a vote time or an item in Raid control while a vote runs no longer loses the cursor
 
 # 1.2.0
 

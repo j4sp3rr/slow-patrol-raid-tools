@@ -1395,6 +1395,15 @@ end
 
 local function pick(list)
   if byKey(list, chosen) then return byKey(list, chosen) end
+  -- the line somebody types for left the list and its item is on another one (looted into the bags): go with the item
+  if chosen and win and chosen == win.of and (win.price:HasFocus() or win.secs:HasFocus()) then
+    for _, x in ipairs(list) do
+      if x.kind == "bags" and x.item == win.item then
+        chosen, win.of = x.key, x.key
+        return x
+      end
+    end
+  end
   if win and win.scroll:IsMouseOver() and chosen then return nil end
   chosen = nil
   for _, x in ipairs(list) do
@@ -1907,8 +1916,11 @@ local WHERE = { near = "%s is next to you.", far = "%s is far away.", offline = 
   ["in a fight"] = "In a fight: trading goes on after it.", ["? range unknown"] = "Range unknown: trade %s by hand." }
 
 local function paintItem(x, notes)
-  local hide = { win.head, win.sentence, win.price.holder, win.secs.holder, win.priceL, win.gpL, win.secsL, win.sL, win.warning,
-    win.field.holder, win.label, win.scroll2, win.footer, win.pickElse, win.ask, win.addIt, win.takeOff, win.decline, win.left_out, win.everybody,
+  -- the fields are hidden only where this page has none: a hidden box loses the cursor, and this runs every second of a vote
+  if not typing then win.field.holder:Hide() end
+  if typing or not x or x.kind ~= "bags" then win.price.holder:Hide() win.secs.holder:Hide() end
+  local hide = { win.head, win.sentence, win.priceL, win.gpL, win.secsL, win.sL, win.warning,
+    win.label, win.scroll2, win.footer, win.pickElse, win.ask, win.addIt, win.takeOff, win.decline, win.left_out, win.everybody,
     win.voting.track, win.voting.fill, win.voting.time, win.voting.count, win.listFoot }
   showAll(hide, false)
   showAll(win.acts, false)
@@ -1936,8 +1948,10 @@ local function paintItem(x, notes)
   if x.kind == "bags" then
     local d = fields(x)
     if win.of ~= x.key then
+      win.price:ClearFocus()  -- another line's words come into the fields: the cursor stays with the line it was put in
+      win.secs:ClearFocus()
       local t = typed[x.key] or {}
-      win.of, win.dflt = x.key, d
+      win.of, win.item, win.dflt = x.key, x.item, d
       win.price:SetText(t.price or d.price)
       win.secs:SetText(t.secs or d.secs)
     else  -- a repaint never overwrites what was typed
@@ -2308,7 +2322,8 @@ function M.Draw()
     return
   end
   local running = M.Open()
-  if win.running and not running and tab == "now" then chosen = nil end  -- the last vote closed: the first one to award
+  -- not away from the line somebody is typing for
+  if win.running and not running and tab == "now" and not (win.price:HasFocus() or win.secs:HasFocus()) then chosen = nil end  -- the last vote closed: the first one to award
   win.running = running
   local x = pick(list)
   local shows = join(tab, chosen or "", x and x.kind or "", typing and "typing" or "")
