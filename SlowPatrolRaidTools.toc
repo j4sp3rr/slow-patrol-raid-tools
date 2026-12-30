@@ -26,6 +26,4 @@ LootPick.lua
 Check.lua
 LootTest.lua
 Hub.lua
-# Paste.lua: what a pasted text would bring, told before the press
-Paste.lua
 SlowPatrol.lua

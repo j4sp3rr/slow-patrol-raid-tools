@@ -590,6 +590,9 @@ local function sum(lines)
 end
 
 -- the loot part of the website's text -> settings, entries, lines not read
+-- the website writes a price for every slot: a loot part without one line of them was not copied whole
+local function priced(loot) return ("\n" .. loot):find("\n%s*price;[^;\n]+;%d+") ~= nil end
+
 local function readText(loot)
   local made = tonumber(loot:match("^%s*SPL1;%d+;(%d+)")) or 0
   -- Loot.lua does not know these two: ep;<start>;<every>;<tick>;<boss> and night;<key>;<start>;<end>
@@ -1960,7 +1963,7 @@ function V.Preview(text)
     local me = V.Me()
     lead = (after.leads[me] or after.leads[L.Person(after.alts or {}, me)]) and true or false
   end
-  return { older = older, bad = bad, lead = lead, empty = #(set.lines or {}) == 0 and #entries == 0 }, rest
+  return { older = older, bad = bad, lead = lead, empty = not priced(loot) }, rest
 end
 
 -- takes the loot part out of a paste. -> what was read (nil when it held none), and the rest of the text
@@ -1968,6 +1971,7 @@ function V.Paste(text)
   local loot, rest = L.Cut(text)
   if not loot or not db then return nil, text end
   if not V.InGuild() then return "Loot not read: this character is not in a guild", rest end
+  if not priced(loot) then return nil, rest end  -- cut off or damaged: it replaces nothing and nobody is offered it
   if V.testing then V.test.Stop() end
   local set, entries, bad, crafters, groups = readText(loot)
   local older, news = set.v < version(), nil

@@ -830,6 +830,7 @@ end
 
 function paint()
   if not (win and win:IsShown() and body:IsShown()) then return end
+  if ns.Paste.held and not ns.practice and showing == "box" and not boxText then ns.Paste.shown() end  -- practice stopped over a pasted text
   if showing == "box" or hubbed and at ~= "recruit" and at ~= "bosses" then return settle() end
   if view == "raid" then return paintRaid() end
   if not recruit then return end
@@ -1137,8 +1138,9 @@ local function paste() showBox(nil, "Press Ctrl+V, then Import.") end
 -- the line under the box says what a press would do; the button is grey until there is something to bring in
 function ns.Paste.shown()
   local ok, words = ns.Paste.Judge(box:GetText())
+  ns.Paste.held = ns.practice  -- judged in practice: to be looked at again once it stops
   ns.Paste.line:SetText(words)
-  U.Ink(ns.Paste.line, words:find("^Comes in") and T.label or T.amber)
+  U.Ink(ns.Paste.line, (words:find("^Comes in") or words:find("^Nothing")) and T.label or T.amber)
   U.Able(readButton, not ok and true or nil)
   return ok
 end

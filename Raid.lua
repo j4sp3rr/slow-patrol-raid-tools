@@ -3796,16 +3796,21 @@ local function compMessage(kind, text, from, sender, channel)
   end
 end
 
+function R.Count(parsed)  -- the players of a website text
+  local n = 0
+  for _, raid in ipairs(parsed.raids) do n = n + #raid.players end
+  return n
+end
+
 -- a pasted text; nil when it is not the website's groups, else what to say. from: its stamp when another officer sent it
 function R.Read(text, from)
   local new, skipped = R.Parse(text)
-  if not new then return nil end
+  if not new or R.Count(new) == 0 then return nil end  -- no player: cut right after its raid line, it replaces nothing
+  local n = R.Count(new)
   data, db.text, db.choice, look, setup, buffsShown, moving = new, text, nil, nil, false, false, nil
   db.stamp = from or { made = new.made or 0, pasted = now() }
   if not from then announce() end
   paintBar()
-  local n = 0
-  for _, raid in ipairs(data.raids) do n = n + #raid.players end
   return n .. " players read" .. (skipped > 0 and ", " .. skipped .. " lines not read" or "")
 end
 
