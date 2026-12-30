@@ -336,6 +336,12 @@ end
 function H.Back(id)
   local r = find(id)
   if not (r and r.state == "handed" and r.who == V.Me() and not r.award) then return end
+  if not V.testing and V.InRaid() then
+    -- the others took back nothing with H: saying it once more and then taking it off clears their "to the bank"
+    V.Send(V.HAND, ("I;%d;r%d;%s;-;%s"):format(r.item, r.id, r.purpose, r.who), "RAID")
+    V.Send(V.HAND, ("W;%d;r%d;gone"):format(r.item, r.id), "RAID")
+  end
+  U.Try(V.pick, "Unhand", r)
   again(r)
   H.Changed()
 end

@@ -572,7 +572,18 @@ end
 -- a completed trade handed this row to somebody
 local function handed(row, partner)
   if not row or row.purpose ~= "de" or not partner then return end
-  fact({ step = "handed", item = row.item, name = row.name or row.link and wordsOf(row.link) or V.ItemName(row.item), who = partner, by = V.Me() })
+  local f = { step = "handed", item = row.item, name = row.name or row.link and wordsOf(row.link) or V.ItemName(row.item), who = partner, by = V.Me() }
+  fact(f)
+  row.fact = f.id
+end
+
+-- the holder's Back on what they kept to disenchant: that record was wrong
+function P.Unhand(row)
+  local facts = db and db.facts or {}
+  for i = #facts, 1, -1 do
+    if facts[i].id == row.fact then table.remove(facts, i) end
+  end
+  row.fact = nil
 end
 
 -- any completed trade: materials coming back to an officer, and on the disenchanter's side what an officer gave them
