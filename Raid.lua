@@ -82,7 +82,12 @@ function R.Parse(s)
       boss.variants[#boss.variants + 1] = variant
       return true
     end,
-    Y = function(f) if boss then boss.why, boss.kind = Text.Clean(f[2]), Text.Clean(f[3]) return true end end,
+    Y = function(f)
+      if not boss then return end
+      -- "Y;1;need": one tank, and a card (V) for every tank of the raid who can be it
+      if Text.Clean(f[3]) == "need" then boss.one = Text.Clean(f[2]) == "1" else boss.why, boss.kind = Text.Clean(f[2]), Text.Clean(f[3]) end
+      return true
+    end,
     W = function(f) if variant then variant.warn[#variant.warn + 1] = Text.Clean(f[2]) return true end end,
     J = function(f)
       if not variant or not f[3] then return end
@@ -722,7 +727,7 @@ function R.Ask(data, raid, order, saved, chars)
   for _, b in ipairs(raid.bosses) do by[b.name] = b end
   for _, name in ipairs(order) do
     local boss = by[name]
-    if #boss.variants > 1 then
+    if #boss.variants > 1 and not boss.one then
       local v, all = R.Variant(boss, saved, chars), {}
       for i, x in ipairs(boss.variants) do all[i] = number(x.main) end
       lines[#lines + 1] = "B;" .. name .. ";" .. table.concat(all, ",") .. ";" .. number(v.main) .. noteOf(boss, v, R.Saved(boss, saved, chars), chars, number)
@@ -730,7 +735,7 @@ function R.Ask(data, raid, order, saved, chars)
         for _, cost in ipairs(R.Costs(boss.variants[1], x)) do lines[#lines + 1] = "C;" .. all[i] .. ";" .. cost:sub(1, 1) .. ";" .. cost:sub(2) end
       end
     elseif boss.variants[1] and boss.variants[1].main ~= "" then
-      local tank = charOf(chars, boss.variants[1].main)
+      local tank = charOf(chars, R.Variant(boss, saved, chars).main)
       if not one[tank] then ones[#ones + 1] = tank end
       one[tank] = (one[tank] or 0) + 1
     end
@@ -1276,9 +1281,9 @@ local function reason(kind, s, one)  -- one: only about the boss the bar is on
     if s.hidden > 0 then return SOME end
     if not has(C_ChatInfo, "SendAddonMessage") then return "Not available in this game version" end
     if has(C_ChatInfo, "InChatMessagingLockdown") and C_ChatInfo.InChatMessagingLockdown() then return "Chat is locked in a boss fight" end
-    if one then return not (s.boss and #s.boss.variants > 1) and "This boss has one tank" or nil end
+    if one then return not (s.boss and #s.boss.variants > 1 and not s.boss.one) and "This boss has one tank" or nil end
     for _, b in ipairs(s.raid.bosses) do
-      if #b.variants > 1 then return nil end
+      if #b.variants > 1 and not b.one then return nil end
     end
     return "Every boss has one tank"
   elseif kind == "groups" then
@@ -1985,13 +1990,18 @@ function Ord.setPlaces(s, boss, order, quiet)
   end
 end
 
+-- a click on place i of a boss gives it to who stands at j. On a one-tank boss that one is the tank, the others stay as the website has them
+function Ord.put(s, boss, places, i, j)
+  Ord.setPlaces(s, boss, boss.one and R.Front(R.Site(boss, s.chars), places[j]) or Ord.swapped(places, i, j))
+end
+
 -- the order of all tanks for the whole evening (nil: the website's on every boss). A boss with fewer tanks keeps it without the others
 function Ord.setAll(order)
   local s = yours()
   if not s then return end
   db.all[data.type] = order
   for _, b in ipairs(s.raid.bosses) do
-    if #b.variants > 1 then
+    if #b.variants > 1 and not b.one then
       local at = R.Places(b, R.Saved(b, db.tanks[data.type], s.chars), s.chars)
       local want = order and R.Only(order, R.Site(b, s.chars)) or R.Site(b, s.chars)
       if not R.Same(at, want) then Ord.setPlaces(s, b, want, true) end
@@ -2010,7 +2020,7 @@ function Ord.orderWord(s, boss, places)
   end
   local entry = R.Saved(boss, db.tanks[data.type], s.chars)
   if entry and entry.by == "agreed" and entry.main then return color(GREEN, "agreed"), entry.at end
-  local all, site = db.all[data.type], R.Site(boss, s.chars)
+  local all, site = not boss.one and db.all[data.type], R.Site(boss, s.chars)
   if all and R.Same(places, R.Only(all, places)) then return color(GREY, "like all bosses") end
   return (all or not R.Same(places, site)) and color(WHITE, "own order") or ""
 end
@@ -2047,7 +2057,7 @@ function Ord.barState(s, boss, places)
     return words .. (Ord.busy() and color(GREY, DOT .. "review it after the fight") or ""), n
   end
   if #boss.variants < 2 then return "This boss has one tank", 0 end
-  if ask and not ask.closed then
+  if ask and not ask.closed and not boss.one then
     local all, yes, waiting, out_ = 0, 0, 0, Ord.overruled(ask)
     for nr in ipairs(ask.tanks) do
       if nr ~= tk.me then
@@ -2076,21 +2086,26 @@ function Ord.pick(b)
   local o, k = b.o, b.place
   if #o.who == 2 then return o.swap(1, 2) end
   local list = {}
-  for j, w in ipairs(o.who) do list[j] = { classed(w.name, w.class) .. DOT .. "now " .. j, j } end
-  U.Choose(b, list, function(j) if j ~= k then o.swap(k, j) end end, list[k][1], "Who takes place " .. k .. " on " .. o.on .. "? The two tanks trade places.")
+  for j, w in ipairs(o.who) do
+    local now = not o.one and DOT .. "now " .. j or j == 1 and DOT .. "tanks it now" or ""
+    list[j] = { classed(w.name, w.class) .. now, j }
+  end
+  local ask = o.one and "Who tanks " .. o.on .. "?" or "Who takes place " .. k .. " on " .. o.on .. "? The two tanks trade places."
+  U.Choose(b, list, function(j) if j ~= k then o.swap(k, j) end end, list[k][1], ask)
 end
 
 -- pool: the buttons made before. o = {who = {{name, class}}, lit = {true}, why, swap(i, j), on = boss, x, y, width}
 function Ord.places(pool, parent, o)
-  for k, w in ipairs(o.who) do
-    local b = pool[k]
+  local count = o.one and 1 or #o.who  -- a one-tank boss: who tanks it, the others are in the list behind the click
+  for k = 1, count do
+    local w, b = o.who[k], pool[k]
     if not b then
       b = button(parent, "", function(self) Ord.pick(self) end)
       pool[k] = b
     end
     local lit = o.lit and o.lit[k]
-    local name = fit(w.name, o.width - 14 - U.Width(k .. " ", T.body), T.body)
-    b:SetText(color(T.label, k) .. " " .. (lit and w.class == "SHAMAN" and name or classed(name, w.class)))
+    local name = fit(w.name, o.width - 14 - (o.one and 0 or U.Width(k .. " ", T.body)), T.body)
+    b:SetText((o.one and "" or color(T.label, k) .. " ") .. (lit and w.class == "SHAMAN" and name or classed(name, w.class)))
     b:SetSize(o.width, T.high)
     b:ClearAllPoints()
     local at, line = k - 1, 0
@@ -2100,7 +2115,7 @@ function Ord.places(pool, parent, o)
     able(b, o.why, lit)
     b:Show()
   end
-  for k = #o.who + 1, #pool do pool[k]:Hide() end
+  for k = count + 1, #pool do pool[k]:Hide() end
 end
 
 -- {{name, class}} of the characters, by first name among all of `names`
@@ -2148,7 +2163,7 @@ function Ord.lead()
       local places = Ord.placesOf(s, b)
       local word = Ord.orderWord(s, b, places)
       view.rows[#view.rows + 1] = { name = name, state = word, on = word:find("own order") or word:find(" asks"),
-        places = { who = Ord.who(places, tanks, class), on = name, swap = function(i, j) Ord.setPlaces(s, b, Ord.swapped(places, i, j)) end } }
+        places = { who = Ord.who(places, tanks, class), on = name, one = b.one, swap = function(i, j) Ord.put(s, b, places, i, j) end } }
     end
   end
   local questions = {}
@@ -2400,7 +2415,7 @@ function Ord.paint(view)
   local state = U.Width("like all bosses", T.small)
   for _, w in ipairs(view.all and view.all.who or {}) do state = math.max(state, U.Width(w.name .. " asks", T.small)) end
   for _, r in ipairs(view.rows) do
-    most, name = math.max(most, #r.places.who), math.max(name, U.Width(r.name, T.body))
+    most, name = math.max(most, r.places.one and 1 or #r.places.who), math.max(name, U.Width(r.name, T.body))
     state = math.max(state, U.Width(r.state, T.small))
   end
   local col = T.pad + math.min(name, 220) + 16
@@ -2951,12 +2966,12 @@ function Ord.barTanks(s, boss)
   if boss then
     local places, class = Ord.placesOf(s, boss), Ord.classes(s)
     words, open_ = Ord.barState(s, boss, places)
-    local n = math.max(#places, 2)
+    local n = boss.one and 2 or math.max(#places, 2)  -- one tank: one button, as wide as one of two
     local per = bar.cols == 2 and 2 or nil
     Ord.places(bar.places, bar, { who = Ord.who(places, Ord.tanks(s), class), on = boss.name, x = 10, y = -bar.lay.TANKS - 39, gap = T.gap,
       per = per, width = per and Ord.column() or (bar.wide - 20 - T.gap * (n - 1)) / n,
       why = #boss.variants < 2 and "This boss has one tank" or nil,
-      swap = told(function(i, j) Ord.setPlaces(s, boss, Ord.swapped(places, i, j)) end) })
+      one = boss.one, swap = told(function(i, j) Ord.put(s, boss, places, i, j) end) })
   else
     for _, b in ipairs(bar.places) do b:Hide() end
   end
@@ -3126,7 +3141,8 @@ local function paintBar()
   local titles, names, tanks = {}, {}, 2  -- of every boss of the evening, from the start
   for at, name in ipairs(boss and orderOf(s.raid) or {}) do
     titles[at], names[at] = heading(at, name), name
-    tanks = math.max(tanks, #Ord.placesOf(s, bossOf(s.raid, name)))
+    local b = bossOf(s.raid, name)
+    tanks = math.max(tanks, b.one and 1 or #Ord.placesOf(s, b))
   end
   local idle = "SlowPatrol"  -- written once: the Staging build counts it
   if not boss then titles, names = { idle }, { idle } end
@@ -3458,10 +3474,10 @@ local function paintTanks(s, col)
   local boss = s.boss
   local r = row("Tanks", "", col)
   local places, x, y = Ord.placesOf(s, boss), col + 12, r.top - 3
-  local n = #places
+  local n = boss.one and 1 or #places
   local width = math.min(104, math.floor((room - x) / math.max(n, 2)) - 4)
   Ord.places(page.places, right, { who = Ord.who(places, Ord.tanks(s), Ord.classes(s)), on = boss.name, x = x, y = -y, width = width,
-    swap = told(function(i, j) Ord.setPlaces(s, boss, Ord.swapped(places, i, j)) end) })
+    one = boss.one, swap = told(function(i, j) Ord.put(s, boss, places, i, j) end) })
   local at = x + n * (width + 4) + 8
   if at + page.order.need + T.gap + page.site.need > room then at, y = x, y + T.high + 4 end
   page.order:ClearAllPoints()

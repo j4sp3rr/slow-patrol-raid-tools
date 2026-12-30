@@ -5,6 +5,9 @@
 - Switch **Any damage dealer**: take melee or ranged for a missing damage dealer
 - With two raids, the list at the top right picks Raid 1 or Raid 2
 
+**Boss bar**
+- On a boss with one tank you can change who it is: the tank is a button, on the Boss bar, the Bosses page and in Tank order. That boss then follows the new tank, assignments and all. **All bosses** and **Ask tanks** leave these bosses alone. It needs groups copied from the website after this version
+
 **Fixes**
 - Once you import the groups of a new raid, Overview and the tab Night show that raid, not the last one; the last raid stays one click away on Overview
 - The addon's own tooltips stay on the screen
