@@ -13,6 +13,7 @@
 - The addon's own tooltips stay on the screen
 - Typing a price, a vote time or an item in Raid control while a vote runs no longer loses the cursor
 - What the one holding the loot keeps (their own win, for the guild bank, to disenchant) no longer stays on Now: it goes to Done at once, where Undo or **Back** puts a slip right
+- The vote time adds up only for items put up together with Put up all. An item put up by itself gets the set time, however many votes are running
 
 # 1.2.0
 

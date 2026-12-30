@@ -564,15 +564,9 @@ function M.Tell(v, shown)
   end
 end
 
--- the vote time is per item: with n votes at once everybody has n times as long. 600: what every addon takes at most
+-- the vote time is per item of one Put up all: with n items put up together everybody has n times as long. What already runs does not count.
+-- 600: what every addon takes at most
 local function share(n) return math.min(600, V.Settings().secs * n) end
-local function running()
-  local n = 0
-  for _, v in ipairs(M.votes) do
-    if v.open then n = n + 1 end
-  end
-  return n
-end
 
 -- puts an item up; true when it is up. link: an item link; price: typed, for an item the addon knows no price for; secs: another time than usual
 function M.Put(link, price, name, secs, held)
@@ -588,7 +582,7 @@ function M.Put(link, price, name, secs, held)
   name = link:match("%[(.-)%]") or name or V.ItemName(item)
   resume()
   local set = V.Settings()
-  secs = secs or share(running() + 1)
+  secs = secs or share(1)
   local recipe = V.Recipe(item)  -- a recipe: Need or Pass, at the price of the website's recipe line
   local full = price or recipe and set.recipe.gp or not recipe and L.Price(set, item, V.EquipLoc(item)) or nil
   if not full then return say("no price known for " .. name .. ": /sp loot <item> <GP>") end
@@ -1416,7 +1410,7 @@ end
 -- what the two fields hold for a line, or what they would
 local function fields(x)
   local price = x.vote and x.vote.price or known(x.item)
-  return { price = price and tostring(price) or "", secs = tostring(share(running() + 1)) }
+  return { price = price and tostring(price) or "", secs = tostring(share(1)) }
 end
 
 local function keep()  -- the typed words belong to their line
@@ -1479,7 +1473,7 @@ local function waitingLines(list)
 end
 
 local function putAll(list)
-  local waiting, n = waitingLines(list or gather({})), running()
+  local waiting, n = waitingLines(list or gather({})), 0
   for _, x in ipairs(waiting) do
     if known(x.item) or (typed[x.key] or {}).price then n = n + 1 end
   end

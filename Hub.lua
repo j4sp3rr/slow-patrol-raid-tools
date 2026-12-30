@@ -1264,7 +1264,7 @@ local function voteOptions()
       value = function() return false end, set = function() end,
       line = function()
         if field and field.bad then return field.bad end
-        return ("Per item: two votes at once run twice as long. %d to %d. Empty: the website's %d."):format(V and V.LEAST or 10, V and V.MOST or 300,
+        return ("Per item: Put up all of two runs twice as long. %d to %d. Empty: the website's %d."):format(V and V.LEAST or 10, V and V.MOST or 300,
           V and try(V, "SiteSecs") or 30)
       end,
       why = function() return not V and NOTLOADED or nil end })

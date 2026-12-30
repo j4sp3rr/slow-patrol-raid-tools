@@ -472,7 +472,7 @@ local CHAPTERS = {
       point = function() return U.Try(V.pug, "Part") end,
       done = function() return note ~= nil end,
       leave = function() U.Try(V.pug, "Unpretend") end },
-    { new = 3, words = "Three choices are here: who collects the rest, who disenchants, and how long a vote runs. The first two start empty at every new raid night; the vote time is a number you type, per item; empty it for the website's.",
+    { new = 3, words = "Three choices are here: who collects the rest, who disenchants, and how long a vote runs. The first two start empty at every new raid night; the vote time is a number you type, per item of Put up all; empty it for the website's.",
       at = "lootnow", show = function() N.Hide() M.View("now") end, point = function() return M.Part("choices") end },
     { new = 4, words = "**Wish lists** says when your lists were read and for whom there is none here.",
       small = "Click the number for the names. The helper or the website's text brings the lists; officers pass them to each other.",
