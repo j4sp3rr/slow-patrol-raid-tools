@@ -1486,7 +1486,9 @@ end
 
 function H.Go(key, force)
   if key == "options" then key = PART[db().part] and listed(db().part) and db().part or "general" end
-  if not (listed(key) or force and key) then key = current or "tonight" end
+  if not (listed(key) or force and key) then  -- where you are, if that is still yours; else the first that is
+    key = current and listed(current) and current or PART[current or key] and "general" or "tonight"
+  end
   if role.listed and not role.lead and (key == "bosses" or key == "recruit") then key = "tonight" end  -- not by a command either
   if not (BUILD[key] or key == "recruit" or key == "bosses") then key = "tonight" end  -- a page that is gone
   current, boxed, note = key, nil, nil

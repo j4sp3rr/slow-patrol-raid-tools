@@ -2710,14 +2710,17 @@ function Ord.grip(f)
     need = function() return f.need2 or BAR.LEASTW end,
     apply = function() if f.built then R.Paint() end end,
     follow = function(wide, high)  -- the size under the cursor, which the bar may not be able to take
+      if not f.want then f.was = f.cols end
       f.want = { wide, high }
       R.Paint()
     end,
-    note = function(size)
+    changed = function() return f.want ~= nil and f.cols ~= f.was end,
+    note = function(size, was, wide, tall)  -- only what was dragged is kept: a width never touched still follows the words
       local store = SlowPatrolDB.raid
       size.cols = f.cols
-      store.barHeight = f.want and math.max(BAR.LEAST, math.floor(f.want[2] + .5)) or size.h
-      size.h = math.max(BAR.LEAST, store.barHeight)
+      size.free = not (wide or was and not was.free) or nil
+      if tall then store.barHeight = f.want and math.max(BAR.LEAST, math.floor(f.want[2] + .5)) or size.h end
+      if store.barHeight then size.h = math.max(BAR.LEAST, store.barHeight) end
     end,
     sized = function() return SlowPatrolDB.raid.barHeight ~= nil end,
     clear = function() SlowPatrolDB.raid.barHeight = nil end })
@@ -3035,7 +3038,7 @@ function Ord.width(titles, names)
     local down = math.max(BAR.DOWN, need3)
     if cols == 3 and wide < down then cols = 2 elseif cols == 2 and wide >= down + BAR.BACK then cols = 3 end
   else
-    wide, cols = saved and saved.w or bar.first, saved and saved.cols or 3
+    wide, cols = saved and not saved.free and saved.w or bar.first, saved and saved.cols or 3
     if cols == 3 and wide < need3 then cols = 2 end
     bar.want = nil
   end
@@ -3055,7 +3058,7 @@ function Ord.place()
   if two then move(bar.title, "TOPLEFT", 10, -34) else move(bar.title, "TOPLEFT", 10 + bar.prev.need + 8, -11) end
   if two then bar.count:Show() else bar.count:Hide() end
   local wide = Ord.column()
-  -- two columns read as drawing B: Post, Ask tanks / Groups, Invite / Ready check, Pull
+  -- two columns read row by row: Post and Ask tanks, Groups and Invite, Ready check and Pull
   for i, nr in ipairs(two and { 1, 4, 2, 3, 5, 6 } or { 1, 2, 3, 4, 5, 6 }) do
     local b = bar.six[nr]
     move(b, "TOPLEFT", 10 + (i - 1) % bar.cols * (wide + T.gap), -at.TOP - math.floor((i - 1) / bar.cols) * (T.high + T.gap))

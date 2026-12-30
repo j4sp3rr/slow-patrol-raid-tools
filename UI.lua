@@ -1022,12 +1022,13 @@ local function fit(w)
 end
 
 -- what letting go of the grip does; wide nil: the width was not dragged, the chosen one stays
-function U.Resize(w, wide, high)
+function U.Resize(w, wide, high, tall)  -- tall: the height was dragged, not only kept
   local o, was = w.sizer.o, saved(w)
   local sw, sh = screen()
+  local wide_ = wide
   wide = wide or was and was.w or o.first[1]
   w.store[w.key .. "Size"] = { w = math.floor(math.max(o.least[1], math.min(wide, sw)) + .5), h = math.floor(math.max(o.least[2], math.min(high, sh)) + .5) }
-  if o.note then o.note(w.store[w.key .. "Size"]) end  -- what else the window keeps with its size
+  if o.note then o.note(w.store[w.key .. "Size"], was, wide_ ~= nil, tall) end  -- what else the window keeps with its size
   fit(w)
 end
 
@@ -1055,9 +1056,10 @@ function U.GripStop(w)
   g:SetScript("OnUpdate", nil)
   local wide, high = w:GetWidth(), w:GetHeight()
   g.paint()
-  if wide == from[1] and high == from[2] then return end  -- a click without dragging: no size, no place
+  -- a click without dragging: no size, no place. Away and back is one only for a window that has not changed with it
+  if wide == from[1] and high == from[2] and not (g.o.changed and g.o.changed()) then return end
   U.Keep(w)  -- it hangs from its top left corner since the mouse went down
-  U.Resize(w, wide ~= from[1] and wide or nil, high)
+  U.Resize(w, wide ~= from[1] and wide or nil, high, high ~= from[2])
 end
 
 -- The window's size is worked out from how far the cursor went: the game's own sizing let a window that hung from
