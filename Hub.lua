@@ -287,6 +287,7 @@ local current, boxed, note, ticking
 local content, barNeed = WIDE - LEFT, 0  -- how wide a page is now
 local needed = content  -- what the pages asked for: never less again. Pages are built this wide; a wider window leaves room
 local chosen, picked  -- the line chosen on Tonight and on Loot
+local opened  -- the new raid for which the line "Last raid" was pressed
 
 local function try(part, name, ...) return U.Try(part, name, ...) end
 local function db()
@@ -575,7 +576,27 @@ function H.Last(entries, votes, running_, now)
   return out
 end
 
-local function dayWords(t) return (date("%A %d %B", t - 6 * 3600):gsub(" 0", " ")) end
+local dayWords = U.Day
+
+-- tonight's raid, for the empty list: its title, its day and, when known, the start
+local function tonightWords(fresh)
+  local day, start = fresh.date and fresh.date, nil
+  for _, p in ipairs(V.Settings().nights) do
+    if date("%Y-%m-%d", p.start - 6 * 3600) == (day or date("%Y-%m-%d", V.Now() - 6 * 3600)) then start = p.start end
+  end
+  if start then
+    day = dayWords(start)
+  elseif day then  -- noon of "2026-12-27", in days since 1970 (the game's time() takes no table everywhere)
+    local y, m, d = day:match("(%d+)-(%d+)-(%d+)")
+    y, m, d = tonumber(y), tonumber(m), tonumber(d)
+    if m <= 2 then y, m = y - 1, m + 12 end
+    local days = 365 * y + math.floor(y / 4) - math.floor(y / 100) + math.floor(y / 400) + math.floor((153 * (m - 3) + 2) / 5) + d - 719469
+    day = dayWords(days * 86400 + 43200)
+  else
+    day = dayWords(V.Now())
+  end
+  return "Tonight: " .. fresh.title .. "\n" .. day .. (start and ", starts " .. date("%H:%M", start) or "") .. "\nNothing has happened yet."
+end
 
 local ROWS, FACT = 26, 36
 local LISTW, DT = 390, 100
@@ -696,6 +717,12 @@ local function buildTonight()
   f.last = text(f, T.body, T.head, T.pad, 8, LISTW - 22)
   f.stays = text(f, T.small, T.why, T.pad, 26, LISTW - 22)
   f.lines = {}
+  f.back = flat(f, "Last raid", function(self)
+    opened = self.goes
+    H.Paint()
+  end)
+  f.back:SetPoint("BOTTOMLEFT", T.pad, 4)
+  f.back:Hide()
   local edge = U.Line(f, T.edge, true)
   edge:SetPoint("TOPLEFT", T.pad + LISTW, -8)
   edge:SetPoint("BOTTOMLEFT", T.pad + LISTW, 4)
@@ -771,7 +798,27 @@ local function paintTonight(f)
   local c = context()
   local guild = c and V.InGuild()
   local night
-  if guild then night = H.Last(c.entries, c.votes, N and try(N, "Key"), c.now) end
+  local fresh = guild and N and try(N, "Fresh")
+  local last  -- with a new raid imported, the last one is a line at the foot of the list that opens it
+  if guild then last = H.Last(c.entries, c.votes, N and try(N, "Key"), fresh and c.now + 7 * 86400 or c.now) end
+  if fresh and last and opened ~= fresh.id then
+    night = nil
+  else
+    night = last
+  end
+  if fresh and not night then  -- tonight: nothing of an earlier raid
+    local votes = {}
+    for _, v in ipairs(c.votes) do
+      if v.at and not fresh.old(v.at) then votes[#votes + 1] = v end
+    end
+    c.key, c.votes, c.kills, c.start = "new", votes, nil, nil
+  end
+  if fresh and last then
+    f.back:SetText(night and "Back to tonight" or "Last raid: " .. dayWords(last.from) .. ", " .. last.bosses .. (last.bosses == 1 and " boss" or " bosses"))
+    f.back.goes = not night and fresh.id or nil
+    f.back:SetSize(LISTW - 22, T.high)
+  end
+  show(f.back, fresh and last)
   if night then c.key, c.last, c.awards, c.kills, c.start = night.key, night, nil, nil, nil end
   local lines = guild and H.Evening(c) or {}
   f.last:SetText(night and "Last raid: " .. dayWords(night.from) or "")
@@ -779,7 +826,7 @@ local function paintTonight(f)
   local top = night and 48 or 8
   f.scroll:ClearAllPoints()
   f.scroll:SetPoint("TOPLEFT", T.pad, -top)
-  f.scroll:SetHeight(HIGH - top)
+  f.scroll:SetHeight(HIGH - top - (fresh and last and T.high + 8 or 0))
   f.facts[5][1]:SetText(night and "EP that night" or FACTS[5])
   local found
   for i, line in ipairs(lines) do
@@ -801,7 +848,9 @@ local function paintTonight(f)
   end
   for i = #lines + 1, #f.lines do f.lines[i]:Hide() end
   f.list:SetHeight(math.max(1, #lines) * ROWS)
-  f.empty:SetText(not c and NOTLOADED or not guild and GUILDONLY or #lines > 0 and ""
+  f.empty:ClearAllPoints()
+  f.empty:SetPoint("TOPLEFT", T.pad, -(night and top + 4 or 12))
+  f.empty:SetText(not c and NOTLOADED or not guild and GUILDONLY or #lines > 0 and "" or fresh and not night and tonightWords(fresh)
     or night == false and "No raid yet\nThis list fills when a raid night starts." or "Nothing has happened yet tonight.")
   for i, words in ipairs(factLines(c, Raid and try(Raid, "Facts"))) do
     f.facts[i][2]:SetText(words[1])

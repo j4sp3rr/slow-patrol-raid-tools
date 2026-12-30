@@ -6,6 +6,7 @@
 - With two raids, the list at the top right picks Raid 1 or Raid 2
 
 **Fixes**
+- Once you import the groups of a new raid, Overview and the tab Night show that raid, not the last one; the last raid stays one click away on Overview
 - The addon's own tooltips stay on the screen
 
 # 1.2.0

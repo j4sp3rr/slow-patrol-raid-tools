@@ -365,7 +365,7 @@ local CHAPTERS = {
       at = "main", show = examples, point = hub("bar:me"),
       done = function() return U.Try(R(), "Part", "own") and true end, skip = function() U.Try(R(), "PretendShown") end },
     { new = 5, words = "Overview has the same words, and the evening so far: bosses, loot and the EP you earned. Nothing here needs a click.",
-      small = "After the raid the last night stays here until the next one starts.",
+      small = "After the raid the last night stays here. Import the next raid's groups and that one shows, with the last raid on a line below.",
       at = "tonight", point = hub("facts") },
     { new = 5, words = "The raid leader asks the tanks for the order. Click a place, choose who takes it, then **Send my order**. **Fine as it is** agrees.",
       small = "Only tanks get this window. /sp tanks opens it again.",

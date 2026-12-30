@@ -3888,6 +3888,11 @@ function R.Read(text, from)
 end
 
 R.Title = told(function() Ord.relead() return data and data.title end)
+-- the pasted groups' own raid date, when the website made them, their title; nothing for who has none
+R.Day = told(function()
+  Ord.relead()
+  if data then return data.date, data.made, data.title end
+end)
 -- when the website made the groups that are here; nil: there are none
 function R.Made() return db and db.text and (db.stamp and db.stamp.made or data and data.made) or nil end
 function R.BroughtAt() return db and db.text and db.stamp and db.stamp.pasted end  -- Options, Import

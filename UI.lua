@@ -153,6 +153,9 @@ end
 
 -- how wide words are, whatever the text that shows them is cut to
 local rulers = {}
+-- "Sunday 27 December" of a moment; a night that runs past midnight is the evening's
+function U.Day(t) return (date("%A %d %B", t - 6 * 3600):gsub(" 0", " ")) end
+
 function U.Width(words, height, title)
   local key = height .. (title and "t" or "")
   if not rulers[key] then

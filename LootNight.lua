@@ -791,13 +791,49 @@ local function look(now)
   return r
 end
 
+local function dayKey(t) return date("%Y-%m-%d", t - 6 * 3600) end
+
+-- A new raid is imported: the pasted groups' own date is later than the night of the last raid, so Overview and the tab Night show that
+-- one. Without a date: the groups were made after the last raid ended. -> nil, or {id, date, title, old(t): t is of an earlier raid}
+function N.Fresh()
+  if not db or db.night or V.testing and not V.fake or not (ns.Raid and ns.Raid.Day) then return end
+  local day, made, title = U.Try(ns.Raid, "Day")
+  if not title then return end
+  local entries, key, ended = V.Entries(), nil, 0
+  local undone = L.Undone(entries)  -- as Hub.lua's last raid: what was undone was no raid
+  for id, e in pairs(entries) do
+    if (e.kind == "ep" or e.kind == "gp") and e.night and not undone[id] and not L.ANSWERS[e.why] then
+      if not key or e.night > key then key = e.night end
+      ended = math.max(ended, e.t)
+    end
+  end
+  local last = db.log.segs[#db.log.segs]  -- a raid without EP left only its notes; tonight's are no earlier raid
+  if last and V.Now() - last.till > 6 * 3600 then
+    if not key or dayKey(last.till) > key then key = dayKey(last.till) end
+    ended = math.max(ended, last.till)
+  end
+  if not key then return end
+  if day and day:match("^%d%d%d%d%-%d%d%-%d%d$") then
+    if day > key then return { id = day, date = day, title = title, old = function(t) return dayKey(t) < day end } end
+  elseif made and made > ended then
+    return { id = made, title = title, old = function(t) return t < made end }
+  end
+end
+
+-- why Start cannot be pressed outside a raid group: there are no notes to go on with, or only those from before the new raid
+function N.Blocked()
+  if db.night or V.InRaid() then return end
+  local last, fresh = db.log.segs[#db.log.segs], N.Fresh()
+  if not last or fresh and fresh.old(last.till) then return "You are not in a raid group" end
+end
+
 function N.Begin(auto)
   if V.testing and not V.fake then V.test.Stop(false, "a raid night started", true) end  -- the real one goes first
   local now = V.Now()
   if db.night or not V.Officer(V.Me()) then return end
   if V.Lacks("night") then return say(V.Lacks("night")) end
   local r = look(now)
-  if not r and #db.log.segs == 0 then return say("you are not in a raid group") end
+  if not r and N.Blocked() then return say("you are not in a raid group") end
   local plan, set = planned(now, 7200, 6 * 3600), V.Settings()
   local began = plan and plan.start or db.log.from or now
   local late = now >= began + set.ep.every * 60
@@ -1036,7 +1072,7 @@ function N.PaintTab()
   local n, now, me = db.night, V.Now(), V.Me()
   local mine = n and n.by == me
   w.act:SetText(n and "Stop" or "Start")
-  U.Able(w.act, V.Lacks("night") or n and not mine and n.by .. " is counting" or nil, not n)
+  U.Able(w.act, V.Lacks("night") or n and not mine and n.by .. " is counting" or not n and N.Blocked() or nil, not n)
   U.Able(w.boss, V.Lacks("night") or not n and "Start the raid night first" or not mine and n.by .. " is counting" or nil)
   local tick = "-"
   if n then
@@ -1044,13 +1080,23 @@ function N.PaintTab()
     local at = n.start + k * n.ep.every * 60
     tick = at <= n.stop and left(at - now) or "none, the night ends"
   end
-  local names = {}
+  local names, fresh = {}, N.Fresh()
   for _, k in ipairs(db.log.kills) do
-    if not n or k.t >= n.start then names[#names + 1] = k.name end
+    if (not n or k.t >= n.start) and not (fresh and fresh.old(k.t)) then names[#names + 1] = k.name end
   end
-  local segs = db.log.segs
-  local rows = { tick, #names .. (#names > 0 and ": " .. table.concat(names, ", ") or ""), n and N.Clock(n.stop) or "-", n and (mine and "you" or n.by) or "-",
-    db.log.from and "since " .. N.Clock(db.log.from) .. (segs[1] and ", last look " .. N.Clock(segs[#segs].till) or "") or "nothing yet" }
+  local segs, from, noted = db.log.segs, db.log.from, "nothing yet"
+  if fresh then  -- with a new raid imported, only what was noted of it
+    from = nil
+    for _, s in ipairs(segs) do
+      if not from and not fresh.old(s.till) then from = s.from end
+    end
+  end
+  if from and not n and segs[1] and now - segs[#segs].till > 6 * 3600 then  -- an earlier day: say which
+    noted = U.Day(from) .. ", " .. N.Clock(from) .. " to " .. N.Clock(segs[#segs].till)
+  elseif from then
+    noted = "since " .. N.Clock(from) .. (segs[1] and ", last look " .. N.Clock(segs[#segs].till) or "")
+  end
+  local rows = { tick, #names .. (#names > 0 and ": " .. table.concat(names, ", ") or ""), n and N.Clock(n.stop) or "-", n and (mine and "you" or n.by) or "-", noted }
   local y = w.top + 40 + math.ceil(w.note:GetStringHeight() or 0) + 6
   for i, r in ipairs(w.rows) do
     r[1]:SetPoint("TOPLEFT", T.pad, -y)
