@@ -99,6 +99,16 @@ local function close()
   if win then win:Hide() end
 end
 
+-- tonight's answers, for Recruit: {name = {role = "T", "H", "M" or "R", spec}}
+local LETTER = { tank = "T", healer = "H", melee = "M", ranged = "R" }
+function P.Roles(night)
+  local out = {}
+  for _, e in ipairs(db and db.pugs or {}) do
+    if e.date == night then out[e.who] = { role = LETTER[e.role], spec = e.spec } end
+  end
+  return out
+end
+
 function P.Add(name, class, spec, role)
   local _, data, members = P.Open()
   if not data or added(name, data.date) then return end
@@ -107,6 +117,7 @@ function P.Add(name, class, spec, role)
   table.insert(db.pugs, { id = V.Me() .. ":" .. n, t = V.Now(), who = name, class = class, spec = spec, role = role, type = data.type,
     no = P.RaidOf(data, members, V.Me()).no, date = data.date })
   U.Try(R, "Paint")  -- the button "Add pugs" goes with the last stranger
+  U.Try(ns.Main, "Refresh")  -- and Recruit's open places change with the answer
   print("SlowPatrol: " .. name .. " added as pug. It goes to the website at your next /reload with the helper, or with Copy for the website.")
 end
 

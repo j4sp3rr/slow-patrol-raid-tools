@@ -1170,7 +1170,7 @@ local function card(i)
   w.hover:SetSize(POP - 2 * T.pad - TIMEW - T.gap, 36)
   local function link() return not V.fake and has(C_Item, "GetItemInfo") and main.plain((select(2, C_Item.GetItemInfo(w.vote.item)))) or nil end
   U.On(w.hover, "OnEnter", function(self)
-    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    U.Tip(self)
     if V.fake then GameTooltip:SetText(V.ItemName(w.vote.item)) else GameTooltip:SetHyperlink(link() or "item:" .. w.vote.item) end
     GameTooltip:Show()
   end)
@@ -2146,7 +2146,7 @@ do  -- nothing is changed here, and it is only ever your own list
     r:EnableMouse(true)
     U.On(r, "OnEnter", function(self)
       if not self.id then return end
-      GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+      U.Tip(self)
       if V.fake then GameTooltip:SetText(V.ItemName(self.id)) else GameTooltip:SetHyperlink("item:" .. self.id) end
       GameTooltip:Show()
     end)

@@ -289,10 +289,162 @@ function T.ParseWeights(s)
   return out, bad
 end
 
+local function key(spec) return (tostring(spec):lower():gsub(" ", "")) end
+
+-- the groups' line "SPN1": who fills which place, and every class and spec scored for it. Rows parted by "|" (an edit box may
+-- double it: empty parts are nothing). -> {title, lists = {[n] = {rows}}, who = {name = {role, list}}, open = {{raid, role, list, count}}}, rows dropped
+local SIDES = { T = true, H = true, M = true, R = true, MR = true }
+function T.ParseNeeds(line)
+  local out, bad = { lists = {}, who = {}, open = {} }, 0
+  for part in tostring(line):gmatch("[^|]+") do
+    local f = fields(part)
+    local kind, good = T.Clean(f[1]), true
+    if kind == "SPN1" then
+      out.title = T.Clean(f[2])
+    elseif kind == "S" then
+      local n = tonumber(f[2])
+      local list = n and (out.lists[n] or { rows = {} })
+      good = list and T.Clean(f[3]) ~= "open" and scoreLine(list, f, 3)
+      if good then out.lists[n] = list end
+    elseif kind == "Q" then
+      local name, role = T.Name(f[2]), T.Clean(f[3])
+      good = name ~= "" and SIDES[role]
+      if good then out.who[name] = { role = role, list = tonumber(f[4]) } end
+    elseif kind == "O" then
+      local raid, role, list, count = tonumber(f[2]), T.Clean(f[3]), tonumber(f[4]), tonumber(f[5])
+      good = raid and SIDES[role] and list and count
+      if good then out.open[#out.open + 1] = { raid = raid, role = role, list = list, count = count } end
+    end  -- a row of a newer website says nothing here
+    if not good then bad = bad + 1 end
+  end
+  return out, bad
+end
+
+-- classes with one role only: a joined player of one needs no question
+local ONLY = { HUNTER = "R", MAGE = "R", WARLOCK = "R", ROGUE = "M" }
+local KINDS = { "T", "H", "M", "R" }
+local function holds(role, r) return role == r or role == "MR" and (r == "M" or r == "R") end
+
+-- needs: T.ParseNeeds; raid: the groups' raid; here: who of it is in your group (Raid.lua R.Here); roles: {name = {role, spec}} of
+-- tonight's "Add as pug?" answers; any: a damage place of one side takes both; me: your name.
+-- -> {title, rows, open (nil when nothing is open), needs = {missing = names, unfilled, want = {role = places}, sides, complete, replaced, noRole, alone}}
+function T.Needs(needs, raid, here, roles, any, me)
+  local n = { missing = {}, unfilled = 0, want = { T = 0, H = 0, M = 0, R = 0, MR = 0 }, noRole = 0, alone = true }
+  for _, h in ipairs(here.here) do
+    if h.char ~= me then n.alone = false end
+  end
+  local places, all = {}, {}  -- the places left open; every list of this raid
+  local function place(role, list, name)
+    local damage = role == "M" or role == "R" or role == "MR"
+    places[#places + 1] = { role = any and damage and "MR" or role, side = role == "M" or role == "R", list = needs.lists[list], name = name }
+  end
+  for _, p in ipairs(here.missing) do
+    local q = needs.who[p.name]
+    place(q and q.role or (p.role == "T" or p.role == "H") and p.role or "MR", q and q.list, p.name)
+  end
+  for _, p in ipairs(raid.players) do
+    local q = needs.who[p.name]
+    if q and needs.lists[q.list] then all[#all + 1] = needs.lists[q.list] end
+  end
+  for _, o in ipairs(needs.open) do
+    if o.raid == raid.no then
+      for _ = 1, o.count do place(o.role, o.list) end
+      if needs.lists[o.list] then all[#all + 1] = needs.lists[o.list] end
+    end
+  end
+  -- whoever is in the group without a place in the raid closes the one of their role that they fit best
+  for _, group in ipairs({ here.extra, here.bench }) do
+    for _, p in ipairs(group) do
+      local known = roles and roles[p.name]
+      local q = needs.who[p.name] or needs.who[raid.alts[p.name] or ""]
+      local role = known and known.role or q and q.role ~= "MR" and q.role or ONLY[p.class] or q and q.role
+      if not role then
+        n.noRole = n.noRole + 1
+      else
+        local spec, at, top = known and known.spec or p.spec, nil, -2
+        for i, pl in ipairs(places) do
+          if role == "MR" and (pl.role == "M" or pl.role == "R" or pl.role == "MR") or role ~= "MR" and holds(pl.role, role) then
+            local score = -1
+            for _, w in ipairs(pl.list and pl.list.rows or {}) do
+              if w.class == p.class and holds(role, w.role) and (not spec or key(spec) == key(w.spec)) then score = math.max(score, w.score) end
+            end
+            if score > top then at, top = i, score end
+          end
+        end
+        if at then table.remove(places, at) end
+      end
+    end
+  end
+
+  local out, seen = { title = needs.title or "", rows = {}, needs = n }, {}
+  local function add(list, want)
+    for _, w in ipairs(list and list.rows or {}) do
+      if want(w.role) then
+        local k = w.role .. w.class .. w.spec
+        local i = seen[k]
+        if not i then
+          seen[k], out.rows[#out.rows + 1] = #out.rows + 1, w
+        elseif w.score > out.rows[i].score then
+          out.rows[i] = w
+        end
+      end
+    end
+  end
+  if #places == 0 then  -- everybody, best first: no open places, so nobody is without one
+    n.complete, n.replaced = true, #here.missing > 0
+    for _, list in ipairs(all) do add(list, function() return true end) end
+    return out
+  end
+  out.open = { T = 0, H = 0, M = 0, R = 0 }
+  for _, pl in ipairs(places) do
+    n.want[pl.role] = n.want[pl.role] + 1
+    n.sides = n.sides or pl.side
+    if pl.name then n.missing[#n.missing + 1] = pl.name else n.unfilled = n.unfilled + 1 end
+    for _, r in ipairs(KINDS) do
+      if holds(pl.role, r) then out.open[r] = out.open[r] + 1 end
+    end
+    add(pl.list, function(r) return holds(pl.role, r) end)
+  end
+  -- the rows of filled roles too: who only fits those is "without an open place"
+  for _, list in ipairs(all) do add(list, function(r) return out.open[r] == 0 end) end
+  return out
+end
+
+local function listed(words)
+  if #words < 2 then return words[1] or "" end
+  return table.concat(words, ", ", 1, #words - 1) .. " and " .. words[#words]
+end
+local CALLED = { T = { "tank", "tanks" }, H = { "healer", "healers" }, M = { "melee", "melee" }, R = { "ranged", "ranged" },
+  MR = { "damage dealer (melee or ranged)", "damage dealers (melee or ranged)" } }
+
+-- line 1 of Recruit for T.Needs' answer. two: the groups hold two raids; fits(words): short enough for the line
+function T.NeedsWords(n, raid, two, fits)
+  if n.complete then
+    return "Raid " .. raid .. " is complete: " .. (n.replaced and "every place is filled" or "nobody is missing") .. ". The list looks ahead."
+  end
+  if n.alone then return "Nobody of Raid " .. raid .. " is with you yet: every place counts as open." end
+  local want = {}
+  for _, r in ipairs({ "T", "H", "M", "R", "MR" }) do
+    local k = n.want[r]
+    if k > 0 then want[#want + 1] = k .. " " .. CALLED[r][k == 1 and 1 or 2] end
+  end
+  local names, m, u = n.missing, #n.missing, n.unfilled
+  local head = (two and "Raid " .. raid .. ": " or "") .. "Looking for " .. listed(want)
+  local function words(who)
+    local tail = {}
+    if m > 0 then tail[1] = who end
+    if u > 0 then tail[#tail + 1] = u .. (u == 1 and " place in the groups is open" or " places in the groups are open") end
+    return head .. ": " .. table.concat(tail, ", ") .. "."
+  end
+  local line = words(listed(names) .. (m == 1 and " is missing" or " are missing"))
+  if not fits(line) and m > 2 then line = words(names[1] .. ", " .. names[2] .. " and " .. (m - 2) .. " more are missing") end
+  if not fits(line) and m > 0 then line = words(m .. (m == 1 and " player is missing" or " players are missing")) end
+  if not fits(line) then line = head .. "." end  -- what is looked for matters most
+  return line
+end
+
 -- "BeastMastery" -> "Beast Mastery"
 function T.SpecWords(spec) return spec and (spec:gsub("(%l)(%u)", "%1 %2")) end
-
-local function key(spec) return (tostring(spec):lower():gsub(" ", "")) end
 
 -- score for a class, a spec (nil when unknown: then the best of the class) and offered roles "THD"
 -- (D is melee or ranged). A row with an open place beats a higher one without.

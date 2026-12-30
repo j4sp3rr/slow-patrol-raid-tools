@@ -1,3 +1,13 @@
+# 1.2.1
+
+**Recruit**
+- With the groups from the website pasted (Groups, Copy for the addon), Recruit works out who is missing in your group and shows who can fill those places, best first
+- Switch **Any damage dealer**: take melee or ranged for a missing damage dealer
+- With two raids, the list at the top right picks Raid 1 or Raid 2
+
+**Fixes**
+- The addon's own tooltips stay on the screen
+
 # 1.2.0
 
 **Wish lists**

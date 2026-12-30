@@ -1583,7 +1583,7 @@ local function lineFrame(i)
   U.On(l.hit, "OnEnter", function(self)
     local x = l.line
     if not x then return end
-    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    U.Tip(self)
     if V.fake then GameTooltip:SetText(x.name) else GameTooltip:SetHyperlink(x.link and x.link:find("|H") and x.link or "item:" .. x.item) end
     GameTooltip:Show()
   end)

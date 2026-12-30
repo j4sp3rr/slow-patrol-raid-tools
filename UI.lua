@@ -284,7 +284,7 @@ function U.Button(parent, words, onClick, options)
     paint(self)
     local why = type(self.why) == "string" and self.why
     if not (why or self.tip) then return end
-    GameTooltip:SetOwner(self, "ANCHOR_TOP")
+    U.Tip(self)
     GameTooltip:SetText(why or self.tip)
     if why and self.tip and GameTooltip.AddLine then GameTooltip:AddLine(self.tip) end
     GameTooltip:Show()
@@ -299,6 +299,19 @@ function U.Button(parent, words, onClick, options)
   paint(b)
   buttons[#buttons + 1] = b
   return b
+end
+
+-- the tooltip of one of our own things, on the screen: above it (under it in the upper part of the screen), towards the middle
+function U.Tip(owner)
+  local x, y = nil, nil
+  if owner.GetCenter then x, y = owner:GetCenter() end
+  if not (x and y and GameTooltip.ClearAllPoints and UIParent.GetWidth) then return GameTooltip:SetOwner(owner, "ANCHOR_TOP") end
+  local scale = (owner.GetEffectiveScale and owner:GetEffectiveScale() or 1) / (UIParent.GetEffectiveScale and UIParent:GetEffectiveScale() or 1)
+  local side = x * scale > UIParent:GetWidth() / 2 and "RIGHT" or "LEFT"
+  local under = y * scale > UIParent:GetHeight() * 0.6
+  GameTooltip:SetOwner(owner, "ANCHOR_NONE")
+  GameTooltip:ClearAllPoints()
+  GameTooltip:SetPoint((under and "TOP" or "BOTTOM") .. side, owner, (under and "BOTTOM" or "TOP") .. side, 0, under and -4 or 4)
 end
 
 -- every button there is: the tour's ring keeps clear of the ones beside it
@@ -1108,7 +1121,7 @@ function U.Grip(w, o)
   U.On(g, "OnEnter", function()
     g.over = true
     g.paint()
-    GameTooltip:SetOwner(g, "ANCHOR_TOP")
+    U.Tip(g)
     GameTooltip:SetText("Drag: make this window larger or smaller")
     GameTooltip:Show()
   end)

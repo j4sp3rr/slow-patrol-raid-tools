@@ -261,7 +261,11 @@ local function recruits(searched)
   local function who(name, class, roles, spec) return { name = name, invite = name, class = class, level = 60, roles = roles, listedSpec = spec } end
   local function answer(gear, bis) return { status = "ok", text = "", gear = gear, bis = bis, at = now } end
   return function()
-    U.Try(ns.Main, "Pretend", { raid = "The Barrow Deeps", searched = searched, whisper = "Barrow Deeps tonight. Want an invite?",
+    local data = U.Try(R(), "Parse", "SPC1;barrow;The Barrow Deeps\nR;1;Marrow\nP;Marrow;WARRIOR;T;1\nP;Tessa;PRIEST;H;1\nP;Vexa;MAGE;D;1\n"
+      .. "SPN1;The Barrow Deeps|S;1;T;WARRIOR;Protection;100;a|S;2;H;PRIEST;Holy;92;a|S;3;R;MAGE;Fire;81;a|S;3;M;WARRIOR;Fury;70;a"
+      .. "|Q;Marrow;T;1|Q;Tessa;H;2|Q;Vexa;R;3")
+    local members = { { name = "Marrow", class = "WARRIOR", group = 1, online = true }, { name = "Vexa", class = "MAGE", group = 1, online = true } }
+    U.Try(ns.Main, "Pretend", { raid = "The Barrow Deeps", live = data and { data = data, members = members }, searched = searched, whisper = "Barrow Deeps tonight. Want an invite?",
       weights = { title = "The Barrow Deeps, Raid 1", at = now, open = { T = 1, H = 1, R = 1, M = 1 }, rows = {
         { role = "H", class = "PRIEST", spec = "Holy", score = 92 }, { role = "R", class = "MAGE", spec = "Fire", score = 81 },
         { role = "M", class = "WARRIOR", spec = "Fury", score = 70 } } },
@@ -439,8 +443,8 @@ local CHAPTERS = {
     { new = 4, words = "**All bosses** sets the order for the whole evening. A boss with fewer tanks keeps it without the others. **Ask all bosses** sends it to the tanks; **Website's order** takes it back.",
       at = "tankorder", point = function() return U.Try(R(), "Part", "allbosses") end,
       leave = function() U.Try(R(), "PretendClose") end },
-    { new = 8, words = "**Recruit** finds pugs. Pick the zone in the list at the right, then press **1 Search**: single players who listed themselves show up, best for the open places first.",
-      small = "Pretend: no search goes out.",
+    { new = 8, words = "**Recruit** finds pugs. Pick the zone in the list at the right, then press **1 Search**: single players who listed themselves show up, best for who is missing first.",
+      small = "Paste the groups once before the raid; Recruit sees who is missing. Pretend: no search goes out.",
       at = "recruit", show = recruits(false), point = main("search"), done = function() return U.Try(ns.Main, "Searched") end },
     { new = 8, words = "**2 Copy names**, paste them in the website's Pug helper, then **3 Paste answer**, Ctrl+V and Import, with what it gives back: their gear and fit show in the list.",
       small = "Every zone keeps its pasted text and its own search results. When the text holds two raids, the list above the zone picks Raid 1 or Raid 2.",

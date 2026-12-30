@@ -106,7 +106,11 @@ function R.Parse(s)
   for i = 2, #all do
     local f = Text.Fields(all[i])
     local kind = read[Text.Clean(f[1])]
-    if not (kind and kind(f)) then skipped = skipped + 1 end
+    if Text.Clean(f[1]) == "SPN1" then
+      data.needs = all[i]  -- Recruit's line, read there (Text.ParseNeeds)
+    elseif not (kind and kind(f)) then
+      skipped = skipped + 1
+    end
   end
   if #data.raids == 0 then return nil end
   return data, skipped

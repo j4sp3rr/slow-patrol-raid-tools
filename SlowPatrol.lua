@@ -57,7 +57,7 @@ local view = "search"
 local found, hiddenResults, underLevel = {}, 0, 0  -- solo players of the last search in the client
 -- our own search: running (the buttons wait), pending (answered, not read yet), ending of the last one, label (the zone it searched)
 local search = { token = 0 }
-local greys, refresh, paint, room  -- written further down
+local greys, refresh, paint, room, listWide  -- written further down
 local trial, kept  -- the tour (LootTest.lua): invented results, scores, whispers and players in place of the saved ones; what was there
 
 -- no Tour to ask: still nothing goes out
@@ -266,8 +266,57 @@ local function pasted()
   return texts and texts[zone()]
 end
 
+-- what is chosen by hand holds until the next paste of groups or /reload (neither is saved): Z.hand, Z.any
+-- the pasted groups, the real group and the paste they are from; the tour has its own
+function Z.live()
+  if trial then
+    local t = trial.live
+    if t then return t.data, t.members, t end
+    return
+  end
+  local data, members = U.Try(Raid, "Group")
+  return data, members, U.Try(Raid, "BroughtAt")
+end
+
+-- Recruit's scores worked out from who is missing, when the pasted groups are of the zone that shows and carry the line for it:
+-- weights, the raid's number, whether there are two. nil otherwise
+function Z.needs()
+  local data, members, paste = Z.live()
+  if not (data and data.needs) then return end
+  if Z.line ~= data.needs then Z.line, Z.parsed = data.needs, Text.ParseNeeds(data.needs) end
+  -- either title: the practice raid's groups are "Practice raid", its line is about the Barrow Deeps
+  if Text.ZoneOf(Z.parsed.title) ~= zone() and Text.ZoneOf(data.title) ~= zone() then return end
+  local me, raid = unitName("player"), nil
+  if Z.hand and Z.hand.paste == paste then
+    for _, r in ipairs(data.raids) do
+      if r.no == Z.hand.no then raid = r end
+    end
+  end
+  raid = raid or U.Try(ns.Pug, "RaidOf", data, members, me) or U.Try(Raid, "Pick", data, me) or data.raids[1]
+  local here = Raid.Here(raid, members)
+  for _, list in ipairs({ here.extra, here.bench }) do
+    for _, p in ipairs(list) do p.spec = (store().results[p.name] or {}).spec end
+  end
+  local any = Z.any ~= nil and Z.any == paste
+  local w = Text.Needs(Z.parsed, raid, here, U.Try(ns.Pug, "Roles", data.date), any, me)
+  w.needs.raid, w.needs.two, w.needs.any, w.needs.paste = raid.no, #data.raids > 1, any, paste
+  return w, raid.no, #data.raids > 1
+end
+
+-- the switch "Any damage dealer": on the page, grey with its reason while it changes nothing
+function Z.switch()
+  local w = Z.needs()
+  local n = w and w.needs
+  local on = n and n.any or false
+  Z.anyButton:SetText("Any damage dealer: " .. (on and "on" or "off"))
+  U.Able(Z.anyButton, not n and "Only with the groups pasted from the website's Groups page"
+    or not on and not n.sides and "No melee or ranged place is open" or nil, on)
+end
+
 -- the raid Recruit shows, when the text holds both: the one picked by hand, else the first with an open place, else Raid 1
 local function scoresRaid()
+  local w, n, two = Z.needs()
+  if w then return two and n or nil end
   local raids = (pasted() or {}).raids
   if not raids then return nil end
   local picked = (store().picked or {})[zone()]
@@ -281,6 +330,8 @@ end
 
 -- the zone's scores; when its text holds both raids, the shown raid's own list and open places
 local function weights()
+  local needed = Z.needs()
+  if needed then return needed end
   local w, n = pasted(), scoresRaid()
   if n then
     local raid = w.raids[n]
@@ -330,8 +381,9 @@ local function searchPlayers()
       have[p.name] = true
     end
   end
-  for _, p in ipairs(Text.Rank(ranked, weights())) do
-    if not Text.NoPlace(p, weights()) then out[#out + 1] = p end
+  local w = weights()
+  for _, p in ipairs(Text.Rank(ranked, w)) do
+    if not Text.NoPlace(p, w) then out[#out + 1] = p end
   end
   return out, #ranked - #out
 end
@@ -352,9 +404,10 @@ local function whisperPlayers()
     if a.at ~= b.at then return a.at > b.at end
     return a.name < b.name
   end)
-  Text.Rank(out, weights())
+  local w = weights()
+  Text.Rank(out, w)
   for _, p in ipairs(out) do
-    p.noPlace = not p.guild and Text.NoPlace(p, weights())
+    p.noPlace = not p.guild and Text.NoPlace(p, w)
     p.roles = ""
   end
   return out
@@ -572,12 +625,15 @@ function greys(o)
   U.Able(scoresButton, not scoresRaid() and "Only a text with two raids has a choice" or nil)
   U.Able(copyButton, listed == 0 and "The list is empty" or nil)
   U.Able(inspectButton, inspectWhy())
+  Z.switch()
 end
 
 local function counts(noPlace)
   local out = {}
   if underLevel > 0 then out[#out + 1] = underLevel .. " under level 60" end
   if noPlace > 0 then out[#out + 1] = noPlace .. " without an open place" end
+  local w = Z.needs()
+  if w and w.needs.noRole > 0 then out[#out + 1] = w.needs.noRole .. " in your group without a known role" end
   if hiddenResults > 0 then out[#out + 1] = hiddenResults .. " " .. UNREADABLE end
   return table.concat(out, " \194\183 ")
 end
@@ -592,13 +648,19 @@ end
 
 -- what has to be said of the zone before anything else: no text for it, or the raid is full
 local function zoneWords()
+  local w = Z.needs()
+  if w then
+    local n = w.needs
+    local wide = room() - 2 * T.pad - listWide() - T.gap
+    return Text.NeedsWords(n, n.raid, n.two, function(words) return U.Width(words, T.body) <= wide end)
+  end
   if not weights() then return "No scores for " .. zone() .. ": paste its text from the website." end
   return fullWords()
 end
 
 local function nextWords()
   local w = weights()
-  if zoneWords() then return zoneWords() end
+  if zoneWords() then return zoneWords() end  -- with groups always
   return (w.title ~= "" and w.title .. " \194\183 best" or "Best") .. " for the open places first"
 end
 
@@ -643,6 +705,7 @@ end
 
 local function paintGroup()
   local rows, ok = collect()
+  local w = weights()
   for i, r in ipairs(rows) do
     local look, result = nil, UNREADABLE
     r.guild = r.name and member(r.name) or false
@@ -654,7 +717,7 @@ local function paintGroup()
     end
     if spec then result = Text.SpecWords(spec) .. (result ~= "" and ": " .. result or "") end
     local cells = line(i)
-    fill(cells, r, nil, r.where, (Text.Fit(weights(), r.class, spec, r.roles)), result, look == "look")
+    fill(cells, r, nil, r.where, (Text.Fit(w, r.class, spec, r.roles)), result, look == "look")
     cells.invite:Hide()
     cells.whisper:Hide()
     cells.message:Hide()
@@ -683,7 +746,7 @@ local function zones()
 end
 
 -- both lists are as wide as the widest thing either can say
-local function listWide()
+function listWide()
   local most = U.Width("One raid", T.body)
   for _, name in ipairs(zones()) do most = math.max(most, U.Width(name, T.body)) end
   return math.ceil(most) + T.tight + 4 + 24  -- and the arrow's part of a list
@@ -806,10 +869,11 @@ local function settle()
     note:SetPoint("BOTTOMLEFT", T.pad, z + T.high + 6)
     bottomRight(moreButton, T.pad, z)
     bottomRight(inspectButton, T.pad + moreButton.need + T.gap, z)
+    bottomRight(Z.anyButton, T.pad + moreButton.need + inspectButton.need + 2 * T.gap, z)
     whisperLabel:SetPoint("BOTTOMLEFT", T.pad, z + 5)
     whisperBox.holder:ClearAllPoints()
     whisperBox.holder:SetPoint("BOTTOMLEFT", T.pad + whisperLabel.wide + 10, z)
-    whisperBox.holder:SetSize(wide - 2 * T.pad - whisperLabel.wide - 10 - moreButton.need - inspectButton.need - 2 * T.gap, T.high)
+    whisperBox.holder:SetSize(wide - 2 * T.pad - whisperLabel.wide - 10 - moreButton.need - inspectButton.need - Z.anyButton.need - 3 * T.gap, T.high)
   end
 end
 
@@ -1059,7 +1123,7 @@ local function show(what)
   local mine = not hubbed or at == "recruit"
   if recruit then
     local listing, tabs = mine and what == "list", mine and what ~= "box"
-    for _, x in ipairs({ listScroll, head, status, emptyHead, emptyText, whisperLabel, whisperBox.holder, moreButton }) do set(x, listing) end
+    for _, x in ipairs({ listScroll, head, status, emptyHead, emptyText, whisperLabel, whisperBox.holder, moreButton, Z.anyButton }) do set(x, listing) end
     for _, b in pairs(views) do set(b, tabs) end
     set(tabLine, tabs)
     set(copyButton, tabs)
@@ -1217,6 +1281,8 @@ local function readPaste()
   end
   local raidRead = Raid and Raid.Read(pasted)
   if raidRead then
+    local data = U.Try(Raid, "Group")
+    if data and data.needs then SlowPatrolDB.zone = Text.ZoneOf(Text.ParseNeeds(data.needs).title) or SlowPatrolDB.zone end
     view = "raid"
     to("bosses")
     return tell(raidRead .. (lootRead and ". " .. lootRead or ""))
@@ -1358,6 +1424,11 @@ local function pickScores()
   local options = {}
   for i, name in ipairs(SCORES) do options[i] = { name, i } end
   U.Choose(scoresButton, options, function(raid)
+    local w = Z.needs()
+    if w then
+      Z.hand = { paste = w.needs.paste, no = raid }
+      return paint()
+    end
     store().picked = store().picked or {}
     store().picked[zone()] = raid
     paint()
@@ -1447,6 +1518,13 @@ local function buildRecruit()
   pasteButton = button("3 Paste answer", paste)
   inspectButton = button("Inspect raid", function() switch("group") inspectRaid() end)
   moreButton = button("More", more)
+  Z.anyButton = button("Any damage dealer: off", function()
+    local w = Z.needs()
+    if w then
+      Z.any = not w.needs.any and w.needs.paste or nil
+      paint()
+    end
+  end)
   if not hubbed then
     clearButton = button("Clear", clearGroups)
     bottom[#bottom + 1] = readButton
@@ -1645,6 +1723,7 @@ ns.Main = {
     if whisperBox then whisperBox:SetText(SlowPatrolDB.whisper or "") end
   end,
   Searched = function() return trial and trial.searched or false end,
+  Refresh = function() refresh() end,
   -- your settings are back after the tour
   Restored = function()
     if whisperBox then whisperBox:SetText(SlowPatrolDB.whisper or "") end
@@ -1783,7 +1862,7 @@ do
     toggle()
   end)
   U.On(button, "OnEnter", function(self)
-    GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+    U.Tip(self)
     GameTooltip:SetText("Slow Patrol Raid Tools")
     GameTooltip:AddLine("Click: open or close the window", 1, 1, 1)
     if Raid then GameTooltip:AddLine(Hub and Hub.Windows and "Right click: every window" or "Right click: open or close the Boss bar", 1, 1, 1) end

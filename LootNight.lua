@@ -1132,7 +1132,7 @@ function N.Panel(host, top)
   w.over:EnableMouse(true)
   local function names(self)
     if not w.names then return end
-    GameTooltip:SetOwner(self, "ANCHOR_TOP")
+    U.Tip(self)
     GameTooltip:SetText("No list here")
     for _, name in ipairs(w.names) do GameTooltip:AddLine(name, 1, 1, 1) end
     GameTooltip:Show()
