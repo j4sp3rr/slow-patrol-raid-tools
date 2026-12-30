@@ -2774,6 +2774,7 @@ function M.Part(what, item)
     end
     return
   end
+  if what == "roll" then return win.roll:IsShown() and { win.roll } or nil, win, true end
   if what == "list" then  -- what is written in it, not the empty room under it
     local out = {}
     for _, r in ipairs(lines) do

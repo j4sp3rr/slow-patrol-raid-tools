@@ -30,6 +30,11 @@ end
 -- what nobody can wear: one answer besides Pass, the highest roll wins, no GP
 function L.RollTiers() return { { key = "roll", label = "Roll", pct = 0, mode = "roll" } } end
 function L.Sole(key) return key == "need" or key == "roll" end  -- the one answer of a recipe or of such an item: 1-100, main spec to a pug
+-- the set tokens: three per place, one per group of classes. Never Roll or Pass, whether the website sends their price or not
+L.TOKENS = {}
+for _, first in ipairs({ 279024, 279028, 279031, 279034, 279037, 279040 }) do
+  for id = first, first + 2 do L.TOKENS[id] = true end
+end
 
 -- "never" | "always" | nil: the officers' rule that wins for this item and class. it: {id, class, sub, loc}.
 -- The item beats its type or profession, that beats the slot; then named classes beat everybody; then "never" wins

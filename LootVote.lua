@@ -249,14 +249,16 @@ function V.Recipe(id)
   if it.class == 9 and it.sub and L.PROFESSIONS[it.sub] then return it.sub end
 end
 
--- Roll or Pass instead of points. The rule: nothing to wear, no recipe of a profession, no price of its own. Never guessed: without the website's
--- prices a set token has none either, and an item the game does not know is not one
+-- Roll or Pass instead of points. The rule: nothing to wear, no recipe of a profession, no price of its own, no set token. In doubt it is not one and
+-- asks for a price: without the website's prices, when the game does not know the item, or (V.TokenLike) when it could be a token nobody listed
+local TOME = 16665
 local NOWHERE = { [""] = true, INVTYPE_NON_EQUIP = true, INVTYPE_NON_EQUIP_IGNORE = true }
 function V.RollRule(id)
   local own = V.Settings().items
-  if V.fake or not (own and next(own)) or own[id] or V.Recipe(id) then return false end
+  if V.fake or not (own and next(own)) or own[id] or L.TOKENS[id] or V.Recipe(id) then return false end
   local it = V.Info(id)
-  return it.class ~= nil and NOWHERE[it.loc or "?"] or false
+  if it.class == nil or not NOWHERE[it.loc or "?"] then return false end
+  return it.class == 9 or id == TOME or not V.TokenLike(id)  -- a book (class 9) may name its class: the Tome of Tranquilizing Shot
 end
 
 -- what the checkbox of Raid control says: an officer's mark, else the rule. A recipe has its own vote
@@ -365,6 +367,17 @@ local function recipeFacts(item, sub)
     if word and l.red and word ~= prof and word:find(prof, 1, true) and not (min and l.text:match(min)) then f.spec = word end
   end
   return f
+end
+
+-- could it be a set token: the game names classes for it, or has no tooltip yet to say
+function V.TokenLike(id)
+  local lines = V.Lines(id)
+  if not lines[1] or type(ITEM_CLASSES_ALLOWED) ~= "string" then return true end
+  local p = pattern(ITEM_CLASSES_ALLOWED)
+  for _, l in ipairs(lines) do
+    if l.text:match(p) then return true end
+  end
+  return false
 end
 
 -- true when the item's own "Classes:" line names classes and `class` is none of them. An unread line or word: false
@@ -1017,7 +1030,15 @@ local function outcome(vote, wide)
     end
   end
   local one = "Winner " .. win.name .. (t and (" \194\183 %s \194\183 %d GP"):format(t.label, win.gp) or " (pug)")
-  if tie then one = one .. (" \194\183 tie at %.2f: roll %d beats %d"):format(top.pr, top.roll, tie.roll) end
+  if t and t.key == "roll" then  -- Roll or Pass: the dice alone decide, a priority is never named
+    local next_
+    for _, r in ipairs(rows) do
+      if r.name ~= win.name and r.word == (top and top.word) and r.roll and (not next_ or r.roll > next_) then next_ = r.roll end
+    end
+    if top and top.roll then one = one .. " \194\183 roll " .. top.roll .. (next_ and " beats " .. next_ or "") end
+  elseif tie then
+    one = one .. (" \194\183 tie at %.2f: roll %d beats %d"):format(top.pr, top.roll, tie.roll)
+  end
   if win.name == me then
     local holder = U.Try(V.hand, "Holder", vote.item)
     one = one .. " \194\183 you won it"
