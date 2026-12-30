@@ -1766,7 +1766,9 @@ local function save(raidType, boss, order, site, by, costs)
   local other, main, names = not R.Same(order, site), order[1], Ord.copyOf(order)
   table.sort(names)
   if not other and by == "leader" then main = nil end
-  all[boss][table.concat(names, "|")] = { main = main, at = now(), by = by, cost = main and table.concat(costs, ",") or nil,
+  local key = table.concat(names, "|")
+  local before = R.Entry(all[boss][key])  -- always newer than what it replaces: another raid leader's addon takes the newest
+  all[boss][key] = { main = main, at = math.max(now(), before and before.at and before.at + 1 or 0), by = by, cost = main and table.concat(costs, ",") or nil,
     order = main and other and Ord.copyOf(order) or nil }
 end
 
@@ -1921,6 +1923,30 @@ function Ord.sendAsk(one)
   R.Paint()
 end
 
+-- saved orders on their way to the other raid leaders: with the website's list by whisper, else on the raid channel
+function Ord.sendOrders(kind, texts, done)
+  if not Ord.listed() then return enqueue(kind, texts, done) end
+  local leads = {}
+  for _, m in ipairs((read())) do
+    if m.name ~= me() and m.online and Ord.lists(m.name) then leads[#leads + 1] = m.name end
+  end
+  for i, lead in ipairs(leads) do  -- the saved orders are the raid leaders' own: nothing on the raid channel
+    enqueue(kind .. lead, texts, i == #leads and done or function() end, lead)
+  end
+end
+
+-- a one-tank boss is not in the question: with one out, its saved order goes to the other raid leaders at once
+function Ord.sendOne(boss)
+  if not (tk.ask and tk.ask.type == data.type and myRank() > 0) then return end
+  local there = {}
+  for key in pairs(db.tanks[data.type][boss]) do
+    for name in key:gmatch("[^|]+") do there[name] = true end
+  end
+  local texts = R.Chunks(R.Orders({ [boss] = db.tanks[data.type][boss] }, data.type, there, "A"), session, nil, "tp")
+  tk.unsentOne = tk.unsentOne or {}
+  Ord.sendOrders("tp " .. boss, texts, function(why) tk.unsentOne[boss] = why and true or nil end)  -- again after the fight
+end
+
 -- with another raid leader in the raid the saved orders are exchanged first, so that the question holds the newest
 -- one: about the boss the bar is on, to the tanks of that boss
 local function askTanks(one)
@@ -1929,11 +1955,11 @@ local function askTanks(one)
   if no then return tell(no) end
   if tour("Ask tanks would ask the tanks for the order") then return end
   local listed = Ord.listed()
-  local there, others, leads = {}, false, {}
+  local there, others = {}, false
   for _, m in ipairs((read())) do
     there[m.name] = true
     if listed then
-      if m.name ~= me() and m.online and Ord.lists(m.name) then leads[#leads + 1], others = m.name, true end
+      if m.name ~= me() and m.online and Ord.lists(m.name) then others = true end
     elseif (m.rank or 0) > 0 and m.name ~= me() then others = true end
   end
   if not others then return Ord.sendAsk(one) end
@@ -1947,10 +1973,7 @@ local function askTanks(one)
       Ord.sendAsk(one)
     end)
   end
-  if not listed then return enqueue("tp", texts, sent) end
-  for i, lead in ipairs(leads) do  -- the saved orders are the raid leaders' own: whispers, nothing on the raid channel
-    enqueue("tp" .. lead, texts, i == #leads and sent or function() end, lead)
-  end
+  Ord.sendOrders("tp", texts, sent)
 end
 
 R.AskAll = told(function() askTanks() end)
@@ -1986,6 +2009,7 @@ function Ord.setPlaces(s, boss, order, quiet)
     if not quiet then changed(true) end
   else
     save(data.type, boss.name, order, R.Site(boss, s.chars), "leader", costs)
+    if boss.one and not (look or ns.LootVote and ns.LootVote.testing) then Ord.sendOne(boss.name) end
     if not quiet then R.Paint() end
   end
 end
@@ -4069,6 +4093,7 @@ function R.Event(event)
   if event == "PLAYER_REGEN_ENABLED" and tk.ask then
     if tk.later then Ord.openOrder(tk.later) end
     if tk.unsent then Ord.sendState() end
+    for boss in pairs(tk.unsentOne or {}) do Ord.sendOne(boss) end
   end
   if moving then step() end
   R.Paint()
