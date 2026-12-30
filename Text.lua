@@ -142,6 +142,44 @@ function T.Split(s)
   return part.SPR1, part.SPW1
 end
 
+-- the first words of the lines of the website's parts, to tell a line that stands in the wrong part
+local RAIDKIND, LOOTKIND = {}, {}
+for k in ("R P N A B V Y W J M G"):gmatch("%a") do RAIDKIND[k] = true end
+for k in ("base timer pug ranks tier price item alt crafter rankgroup recipe rule de lead ep night wish E"):gmatch("%a+") do LOOTKIND[k] = true end
+
+-- false for a text that was not copied whole: something stands before its first part, or a part has lost its first line, so that its lines
+-- stand in the part before. A line nobody knows is no sign of it (a newer website), nor is a text with nothing of the website in it.
+-- A cut in the middle or at the end of a part looks whole here
+function T.Whole(s)
+  local part, before, ours = nil, false, false
+  for _, l in ipairs(lines(s)) do
+    local head = l:match("^%s*(SP%u%d)")
+    if head then
+      part, ours = head, true
+    else
+      local f = fields(l)
+      local k, two = T.Clean(f[1]), T.Clean(f[2])
+      local score = k == "open" or #f == 5 and (k == "T" or k == "H" or k == "M" or k == "R") and two:match("^%u+$") and tonumber(f[4])
+        or k == "N" and (two == "1" or two == "2") and #f >= 4
+      local raid, loot = not score and #f > 1 and RAIDKIND[k], #f > 1 and LOOTKIND[k]
+      local result = (#f == 3 or #f == 6 or #f == 7) and STATUS[two]
+      -- a gear check, whatever the name typed by hand: "night", "price" or "R" is a player there
+      if result and (part == "SPR1" or not part) then score, raid, loot = false, false, false end
+      result = result and not raid and not loot
+      if score or raid or loot or result then
+        ours = true
+        if part == "SPC1" and (loot or score or result) or part == "SPL1" and (raid or score or result)
+          or part == "SPR1" and (loot or raid or score) or part == "SPW1" and (loot or raid or result) then
+          return false
+        end
+      end
+      if not part then before = true end
+    end
+  end
+  return not (before and ours)
+end
+T.NOTWHOLE = "this text is not whole, its first part is damaged. Copy it again on the website"
+
 -- which kind of paste: "SPR1", "SPW1" or nil
 function T.Kind(s)
   local first = lines(s)[1]
@@ -360,6 +398,7 @@ function P.Judge(text)
   if (text or ""):match("^%s*$") then return false, "Nothing to import yet: paste a text from the website." end
   if ns.practice then return false, "Cannot import: practice is on. Stop practice first." end
   if V and V.testing and V.fake then return false, "Cannot import: the tutorial is on. Close it first." end
+  if not Text.Whole(text) then return false, "Cannot import: " .. Text.NOTWHOLE .. "." end
   local loot, rest = nil, text
   if V then loot, rest = ns.UI.Try(V, "Preview", text) end
   rest = rest or text
@@ -374,15 +413,16 @@ function P.Judge(text)
   local cut = not groups and ("\n" .. rest):find("\n%s*SPC1;") ~= nil  -- the groups' first line, and no player under it
   local results, weights
   if not groups then results, weights = Text.Split(rest) end
-  local comes, warns = {}, {}
-  if cut then warns[#warns + 1] = "the groups are cut off: copy them again on the website" end
+  local comes, warns, unsaid = {}, {}, {}  -- unsaid: warnings the message after the press would not carry
+  local function lost(words) warns[#warns + 1], unsaid[#unsaid + 1] = words, words end
+  if cut then lost("the groups are cut off: copy them again on the website") end
   if lead == false and (groups or results or weights) then
     warns[#warns + 1] = NOLEAD
   elseif groups then
     comes[#comes + 1] = "raid groups for " .. count(players, "player")
     if skipped > 0 then warns[#warns + 1] = count(skipped, "line") .. " cannot be read" end
     local mine = ns.UI.Try(Raid, "Made")  -- an older Raid.lua has none
-    if mine and (groups.made or 0) < mine then warns[#warns + 1] = "these groups are older than yours" end
+    if mine and (groups.made or 0) < mine then lost("these groups are older than yours") end
   else
     local bad = 0
     if results then
@@ -399,7 +439,7 @@ function P.Judge(text)
     if loot.noguild then
       warns[#warns + 1] = "loot not read: this character is not in a guild"
     elseif loot.empty then
-      warns[#warns + 1] = "the loot part is cut off or damaged: copy it again on the website"
+      lost("the loot part is cut off or damaged: copy it again on the website")
     else
       comes[#comes + 1] = "loot prices and points"
       if loot.older then warns[#warns + 1] = "your prices and tiers are newer, those stay" end
@@ -412,7 +452,7 @@ function P.Judge(text)
     return false, "Cannot import: " .. why .. "."
   end
   local words = "Comes in: " .. table.concat(comes, ", ") .. "."
-  if why ~= "" then return true, "Warning: " .. why:sub(1, 1):upper() .. why:sub(2) .. ". " .. words end
+  if why ~= "" then return true, "Warning: " .. why:sub(1, 1):upper() .. why:sub(2) .. ". " .. words, table.concat(unsaid, "; ") end
   return true, words
 end
 end

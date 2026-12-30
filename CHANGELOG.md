@@ -5,7 +5,7 @@
 - Options is one page, its parts in a row at the top
 - The Boss bar has the same corner grip as the other windows: drag it wider, thinner (two columns) or taller
 - The page Addon is gone: `/sp check` says what your game lacks; `/sp learn` is now `/sp tutorial`
-- New menu entry Import, below Options: the box for the website's text is on the page, press Ctrl+V. **Import** lights up for a valid text, and a line under the box says what comes in or what is wrong. It also says what was brought in and when. The button Paste from the website is gone
+- New menu entry Import, below Options: the box for the website's text is on the page, press Ctrl+V. **Import** lights up for a valid text, and a line under the box says what comes in or what is wrong. It also says what was brought in and when. A text that was not copied whole (its start is missing) is refused, and a cut-off part replaces nothing. Recruit's **3 Paste answer** works the same way: **Import** takes the place of Read. The button Paste from the website is gone
 
 **Is everybody up to date?**
 - A pop-up says when a newer version is out, with the address to get it (`/sp update` shows it again)

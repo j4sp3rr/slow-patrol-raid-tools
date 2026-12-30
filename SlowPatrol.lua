@@ -1137,7 +1137,8 @@ local function paste() showBox(nil, "Press Ctrl+V, then Import.") end
 
 -- the line under the box says what a press would do; the button is grey until there is something to bring in
 function ns.Paste.shown()
-  local ok, words = ns.Paste.Judge(box:GetText())
+  local ok, words, unsaid = ns.Paste.Judge(box:GetText())
+  ns.Paste.unsaid = unsaid and unsaid ~= "" and unsaid or nil
   ns.Paste.held = ns.practice  -- judged in practice: to be looked at again once it stops
   ns.Paste.line:SetText(words)
   U.Ink(ns.Paste.line, (words:find("^Comes in") or words:find("^Nothing")) and T.label or T.amber)
@@ -1171,6 +1172,8 @@ local function readPaste()
   if refusedInTour("the pasted text would be read") then return end
   if not ns.Paste.shown() then return end  -- before anything is read: a new list of raid leaders draws the page anew, box empty
   local pasted, lootRead = box:GetText(), nil
+  local unsaid = ns.Paste.unsaid  -- what the line warned of and the reading below does not repeat
+  local function tell(words) say(words .. (unsaid and ". Warning: " .. unsaid or "")) end
   if Vote then  -- takes the loot part out; an old text is left as it is
     local read, rest = U.Try(Vote, "Paste", pasted)
     lootRead, pasted = read, rest or pasted
@@ -1187,20 +1190,20 @@ local function readPaste()
     local results, weights_ = Text.Split(pasted)
     if (Raid and Raid.Parse(pasted)) or results or weights_ then
       stay()
-      return say("Groups and scores not kept: the website does not mark you Raid leader" .. (lootRead and ". " .. lootRead or ""))
+      return tell("Groups and scores not kept: the website does not mark you Raid leader" .. (lootRead and ". " .. lootRead or ""))
     end
   end
   local raidRead = Raid and Raid.Read(pasted)
   if raidRead then
     view = "raid"
     to("bosses")
-    return say(raidRead .. (lootRead and ". " .. lootRead or ""))
+    return tell(raidRead .. (lootRead and ". " .. lootRead or ""))
   end
   local resultText, weightText = Text.Split(pasted)
   if not (resultText or weightText) then
-    if not lootRead then return say("Not read: copy the text with the website's button first") end
+    if not lootRead then return tell("Not read: copy the text with the website's button first") end
     stay()
-    return say(lootRead)
+    return tell(lootRead)
   end
   local done, bad = {}, 0
   if resultText then
@@ -1225,7 +1228,7 @@ local function readPaste()
     done[#done + 1] = #w.rows .. " scores read"
   end
   to("recruit")
-  say(table.concat(done, ", ") .. (bad > 0 and ", " .. bad .. " lines not read" or "") .. (lootRead and ". " .. lootRead or ""))
+  tell(table.concat(done, ", ") .. (bad > 0 and ", " .. bad .. " lines not read" or "") .. (lootRead and ". " .. lootRead or ""))
 end
 
 local function button(label, onClick)

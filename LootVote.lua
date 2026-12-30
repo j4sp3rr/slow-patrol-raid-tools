@@ -1969,7 +1969,7 @@ end
 -- takes the loot part out of a paste. -> what was read (nil when it held none), and the rest of the text
 function V.Paste(text)
   local loot, rest = L.Cut(text)
-  if not loot or not db then return nil, text end
+  if not loot or not db or ns.Text.Whole and not ns.Text.Whole(text) then return nil, text end
   if not V.InGuild() then return "Loot not read: this character is not in a guild", rest end
   if not priced(loot) then return nil, rest end  -- cut off or damaged: it replaces nothing and nobody is offered it
   if V.testing then V.test.Stop() end

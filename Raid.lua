@@ -3804,6 +3804,7 @@ end
 
 -- a pasted text; nil when it is not the website's groups, else what to say. from: its stamp when another officer sent it
 function R.Read(text, from)
+  if Text.Whole and not Text.Whole(text) then return nil end
   local new, skipped = R.Parse(text)
   if not new or R.Count(new) == 0 then return nil end  -- no player: cut right after its raid line, it replaces nothing
   local n = R.Count(new)
