@@ -2157,12 +2157,13 @@ function Ord.classes(s)
   return out
 end
 
--- every tank of the raid as characters: the one the website makes main most often first; a saved order of all bosses on top
-function Ord.tanks(s)
+-- every tank of the raid as characters: the one the website makes main most often first; a saved order of all bosses on top.
+-- shared: only the tanks of bosses with two or more, which is who an order of all bosses is about
+function Ord.tanks(s, shared)
   local list, mains, seen = {}, {}, {}
   for _, name in ipairs(orderOf(s.raid)) do
     local b = bossOf(s.raid, name)
-    for i, n in ipairs(R.Site(b, s.chars)) do
+    for i, n in ipairs(not (shared and b.one) and R.Site(b, s.chars) or {}) do
       if not seen[n] then list[#list + 1], seen[n] = n, #list + 1 end
       mains[n] = (mains[n] or 0) + (i == 1 and 1 or 0)
     end
@@ -2180,7 +2181,10 @@ function Ord.lead()
   local set = ask and R.Settle(ask)
   local class, tanks = Ord.classes(s), Ord.tanks(s)
   local view = { sub = data.title .. (#data.raids > 1 and ", Raid " .. raid.no or "") .. DOT .. "you decide; the tanks see it at once", rows = {} }
-  view.all = { who = Ord.who(tanks, tanks, class), on = "all bosses", swap = function(i, j) Ord.setAll(Ord.swapped(tanks, i, j)) end }
+  local all = Ord.tanks(s, true)
+  if #all > 1 then
+    view.all = { who = Ord.who(all, tanks, class), on = "all bosses", swap = function(i, j) Ord.setAll(Ord.swapped(all, i, j)) end }
+  end
   for _, name in ipairs(orderOf(raid)) do
     local b = bossOf(raid, name)
     if #b.variants > 1 then
