@@ -332,6 +332,10 @@ end
 -- a page, or the row of parts over it, where the pages are and as large as they are drawn
 local function place(f)
   f:SetScale(zoom)
+  if f.zoomed ~= zoom then  -- lines of one pixel are reckoned at the scale they have: after the new one, also on a page just built
+    f.zoomed = zoom
+    U.Thin()
+  end
   f:ClearAllPoints()
   f:SetPoint("TOPLEFT", win, "TOPLEFT", LEFT / zoom, -HEAD / zoom)  -- offsets grow with it
   f:SetSize(content, HIGH)  -- its lines and what stands at the right hang from its right edge
@@ -1426,14 +1430,12 @@ H.Tick = tick
 -- larger; what the pages need is in their own units, so that the factor and the window's width cannot chase each other
 local function lay(wide, high)
   room, high = wide - LEFT, high - HEAD - NOTES
-  local was = zoom
   zoom = math.max(1, math.min(room / math.max(WIDE - LEFT, needed, barNeed - LEFT), high / FIRST))
   content, HIGH = room / zoom, high / zoom
   ANS = HIGH - 100
   shell.body:ClearAllPoints()
   shell.body:SetPoint("TOPLEFT", win, "TOPLEFT", LEFT, -HEAD)
   shell.body:SetSize(room, high)  -- Recruit, Bosses and the paste box use the room itself
-  if zoom ~= was then U.Thin() end  -- lines of one pixel are reckoned at the scale they have
 end
 
 -- width: what a page needs. Returns how wide the page is now, which the player may have made more, and what is needed
