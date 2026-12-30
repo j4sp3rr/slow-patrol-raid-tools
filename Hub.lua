@@ -1558,7 +1558,7 @@ function H.Open(page)
     local o = db().open
     want = o == "last" and db().last or o or "tonight"
     if not (listed(want) or want == "options") then want = "tonight" end
-    if want == "options" and db().part == "import" then want = "import" end  -- it was a part of Options until 1.1.2
+    if want == "options" and db().part == "import" and listed("import") then want = "import" end  -- it was a part of Options until 1.1.2
   end
   current = nil
   H.Go(want, page ~= nil)
