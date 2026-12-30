@@ -3,9 +3,8 @@
 **A calmer menu**
 - The pages are Overview (was Tonight), Loot, Bosses, Recruit, Tutorial (was Learn; `/sp tutorial`) and Options
 - Options is one page, its parts in a row at the top
-- Overview, Loot, Tutorial and Options are drawn larger when you make the main window both wider and taller
 - The Boss bar has the same corner grip as the other windows: drag it wider, thinner (two columns) or taller
-- The page Addon is gone: `/sp check` says what your game lacks, the Paste button stands at the top and in the new part Options, Import, which also says what was brought in and when; `/sp learn` is now `/sp tutorial`
+- The page Addon is gone: `/sp check` says what your game lacks, the Paste button stands at the top and in the new menu entry Import, below Options, which also says what was brought in and when; `/sp learn` is now `/sp tutorial`
 
 **Is everybody up to date?**
 - A pop-up says when a newer version is out, with the address to get it (`/sp update` shows it again)

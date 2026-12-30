@@ -176,10 +176,6 @@ local function thinner(t)  -- one unit is less than a pixel on a small interface
   if thin[t] == "SetHeight" then PixelUtil.SetHeight(t, 1, 1) else PixelUtil.SetWidth(t, 1, 1) end
 end
 
-function U.Thin()
-  for t in pairs(thin) do thinner(t) end
-end
-
 -- a line of one pixel; the caller gives its two ends
 function U.Line(parent, hex, upright, layer)
   local t = U.Solid(parent, hex, layer)
@@ -1166,7 +1162,7 @@ function U.Scale(new)
   for _, w in ipairs(windows) do
     if w.displaced and w:IsShown() then U.Clear(w) end  -- only what the rule had moved: the others stay where they were opened
   end
-  U.Thin()
+  for t in pairs(thin) do thinner(t) end
   for _, f in ipairs(boxes) do f:Picked(f.on) end  -- its lines are not in that list: they get thicker with the cursor
   return size
 end

@@ -15,10 +15,9 @@ local RECENT = 12 * 3600
 -- ---------------------------------------------------------------- what is handed in, turned into lines
 
 local PAGES = { { "tonight", "Overview" }, { "loot", "Loot" }, { "bosses", "Bosses", "lead" }, { "recruit", "Recruit", "lead" },
-  { "learn", "Tutorial" }, { "options", "Options" } }
+  { "learn", "Tutorial" }, { "options", "Options" }, { "import", "Import", "import" } }
 -- the parts of Options: a row on its page, no line of their own in the list of pages
-local PARTS = { { "general", "General" }, { "votes", "Votes" }, { "job", "Your assignments" }, { "loottonight", "Loot tonight", "officer" },
-  { "import", "Import", "import" } }
+local PARTS = { { "general", "General" }, { "votes", "Votes" }, { "job", "Your assignments" }, { "loottonight", "Loot tonight", "officer" } }
 local PART = {}
 for _, p in ipairs(PARTS) do PART[p[1]] = p[2] end
 local BAR = { { "votes", "Votes" }, { "won", "Your loot" }, { "me", "Your assignments" }, { "standings", "Standings" },
@@ -287,8 +286,7 @@ local frames, painters = {}, {}
 local nav, barButtons, role = {}, {}, {}
 local tabs, tabLine, tabButtons = nil, nil, {}  -- the row of parts on the page of Options
 local current, boxed, note, ticking
-local content, barNeed = WIDE - LEFT, 0  -- how wide a page is now, in the page's own units
-local room, zoom, FIRST = content, 1, HIGH  -- its room in the window's units, how much larger it is drawn, its first height
+local content, barNeed = WIDE - LEFT, 0  -- how wide a page is now
 local needed = content  -- what the pages asked for: never less again. Pages are built this wide; a wider window leaves room
 local chosen, picked  -- the line chosen on Tonight and on Loot
 
@@ -329,21 +327,10 @@ local function show(thing, on)
   if on then thing:Show() else thing:Hide() end
 end
 
--- a page, or the row of parts over it, where the pages are and as large as they are drawn
-local function place(f)
-  f:SetScale(zoom)
-  if f.zoomed ~= zoom then  -- lines of one pixel are reckoned at the scale they have: after the new one, also on a page just built
-    f.zoomed = zoom
-    U.Thin()
-  end
-  f:ClearAllPoints()
-  f:SetPoint("TOPLEFT", win, "TOPLEFT", LEFT / zoom, -HEAD / zoom)  -- offsets grow with it
-  f:SetSize(content, HIGH)  -- its lines and what stands at the right hang from its right edge
-end
-
 local function frame()
   local f = CreateFrame("Frame", nil, chrome)
-  place(f)
+  f:SetPoint("TOPLEFT", win, "TOPLEFT", LEFT, -HEAD)
+  f:SetSize(content, HIGH)
   f:Hide()
   return f
 end
@@ -1164,16 +1151,16 @@ local function brought()
   return #out > 0 and table.concat(out, "\n") or "Nothing brought in yet."
 end
 
--- Options, Import: what the website's text holds, the button, and when it last came
+-- the page Import: what the website's text holds, the button, and when it last came
 local function buildImport()
   local f = frame()
   local room = content - 2 * T.pad
-  text(f, T.body, T.white, T.pad, BELOW, room, true):SetText(
+  text(f, T.body, T.white, T.pad, 10, room, true):SetText(
     "Copy for the addon on the website, then paste it here: raid groups and boss notes, loot prices and points, gear checks and open places.")
   f.paste = U.Button(f, "Paste from the website", function() shell.paste() end)
-  f.paste:SetPoint("TOPLEFT", T.pad, -(BELOW + 44))
-  text(f, T.body, T.label, T.pad, BELOW + 88, room):SetText("Last brought in")
-  f.last = text(f, T.small, T.why, T.pad, BELOW + 108, room, true)
+  f.paste:SetPoint("TOPLEFT", T.pad, -54)
+  text(f, T.body, T.label, T.pad, 98, room):SetText("Last brought in")
+  f.last = text(f, T.small, T.why, T.pad, 118, room, true)
   return f
 end
 
@@ -1403,11 +1390,10 @@ function H.Paint()
   paintBar()
   paintNav()
   paintTitle()
-  place(tabs)
   if not boxed then
     local f = frames[current]
     if f then
-      place(f)
+      f:SetSize(content, HIGH)  -- its lines and what stands at the right hang from its right edge
       if f.stretch then f.stretch() end
     end
     if f and painters[current] then painters[current](f) end
@@ -1426,27 +1412,24 @@ local function tick()
 end
 H.Tick = tick
 
--- the window at this size: where the pages are and how much room they have. A page that is wider and taller than at first is drawn
--- larger; what the pages need is in their own units, so that the factor and the window's width cannot chase each other
+-- the window at this size: where the pages are and how much room they have
 local function lay(wide, high)
-  room, high = wide - LEFT, high - HEAD - NOTES
-  zoom = math.max(1, math.min(room / math.max(WIDE - LEFT, needed, barNeed - LEFT), high / FIRST))
-  content, HIGH = room / zoom, high / zoom
+  content, HIGH = wide - LEFT, high - HEAD - NOTES
   ANS = HIGH - 100
   shell.body:ClearAllPoints()
   shell.body:SetPoint("TOPLEFT", win, "TOPLEFT", LEFT, -HEAD)
-  shell.body:SetSize(room, high)  -- Recruit, Bosses and the paste box use the room itself
+  shell.body:SetSize(content, HIGH)
 end
 
 -- width: what a page needs. Returns how wide the page is now, which the player may have made more, and what is needed
 function H.Size(width)
   needed = math.max(needed, width or 0, barNeed - LEFT)
-  if win.sizing then return room, needed end  -- the mouse has it
+  if win.sizing then return content, needed end  -- the mouse has it
   local wide, high = LEFT + needed, TALL
   if win.sizer then wide, high = U.SizeOf(win) end
   win:SetSize(wide, high)
   lay(wide, high)
-  return room, needed
+  return content, needed
 end
 
 local function redraw()
@@ -1551,7 +1534,7 @@ local function lay()
     end
     b.listed = true
     b:ClearAllPoints()
-    b:SetPoint("TOPLEFT", tabs, "TOPLEFT", x, -8)
+    b:SetPoint("TOPLEFT", win, "TOPLEFT", LEFT + x, -HEAD - 8)
     x = x + b.need + T.gap
     b:Show()
   end
@@ -1575,6 +1558,7 @@ function H.Open(page)
     local o = db().open
     want = o == "last" and db().last or o or "tonight"
     if not (listed(want) or want == "options") then want = "tonight" end
+    if want == "options" and db().part == "import" then want = "import" end  -- it was a part of Options until 1.1.2
   end
   current = nil
   H.Go(want, page ~= nil)
@@ -1649,7 +1633,7 @@ function H.Build(window, parts)
   sub:SetPoint("TOPLEFT", win, "TOPLEFT", T.pad + U.LOGO_ROOM + U.Width("SlowPatrol", T.title, true) + 12, -13)
   sub:SetSize(300, 17)
   tabs = CreateFrame("Frame", nil, chrome)
-  place(tabs)
+  tabs:SetAllPoints()
   tabs:Hide()
   tabLine = U.Solid(tabs, T.accent, "OVERLAY")
   pasteButton = U.Button(chrome, "Paste from the website", function() shell.paste() end)
