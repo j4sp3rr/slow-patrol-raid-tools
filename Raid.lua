@@ -536,7 +536,7 @@ end
 -- the text as addon messages "1;[<kind>;]<session>;[<number>;]<part>;<parts>;<text>", never cut inside a character
 function R.Chunks(text, session, nr, kind)
   local head = VERSION .. ";" .. (kind and kind .. ";" or "") .. session .. ";" .. (nr and nr .. ";" or "")
-  local room, parts, out = MAX_BYTES - #head - (kind == "cd" and 8 or 6), {}, {}  -- 6: "40;40;", 8: "400;400;"
+  local room, parts, out = MAX_BYTES - #head - ((kind == "cd" or kind == "cn") and 8 or 6), {}, {}  -- 6: "40;40;", 8: "400;400;"
   while text ~= "" do
     local cut = math.min(room, #text)
     while cut < #text and text:byte(cut + 1) >= 128 and text:byte(cut + 1) < 192 do cut = cut - 1 end
@@ -1323,10 +1323,15 @@ local function post(lines, rank, done)
   send(1)
 end
 
--- one addon message at a time; one that the game refuses is tried again, slower. The long text for another officer waits for all else
+-- one addon message at a time; one that the game refuses is tried again, slower. The long text for another officer waits for all else,
+-- Recruit's line (slow = "last") for every officer's long text
 local function pump()
   local at = 1
   while queue[at] and queue[at].slow do at = at + 1 end
+  if not queue[at] then
+    at = 1
+    while queue[at] and queue[at].slow == "last" do at = at + 1 end
+  end
   if not queue[at] then at = 1 end
   local item = queue[at]
   if not item then sending = false return end
@@ -3757,11 +3762,46 @@ local function announce(to)
   enqueue("cv" .. (to or ""), { VERSION .. ";cv;" .. s.made .. ";" .. s.pasted }, function() end, to)
 end
 
+-- Recruit's line (SPN1) is longer than the rest of the groups: it goes apart, after them, and packed. An older addon does not know "cn"
+function Ord.split(text)  -- -> the text without the line, and the line or nil
+  local line
+  local rest = ("\n" .. text):gsub("\n(SPN1;[^\n]*)", function(l) line = l return "" end)
+  return rest:sub(2), line
+end
+
+function Ord.sendLine(line, mark, to, name)
+  local ok, packed = pcall(function() return C_EncodingUtil.EncodeBase64(C_EncodingUtil.CompressString(line)) end)
+  compNr = compNr + 1
+  local whole = mark.made .. ";" .. mark.pasted .. "\t" .. (ok and type(packed) == "string" and "z" .. packed or "r" .. line)
+  enqueue("cn" .. name, R.Chunks(whole, session, compNr, "cn"), function() end, to, "last")
+end
+
+-- a line that came apart joins its groups, whichever of the two is in first
+function Ord.addLine()
+  local late, mark = Ord.late, stamp()
+  if not (late and db.text and data and not data.needs and late.made == mark.made and late.pasted == mark.pasted) then return end
+  db.text, Ord.late = db.text .. "\n" .. late.line, nil
+  data.needs = (R.Parse(db.text) or {}).needs
+  U.Try(ns.Main, "Refresh")
+end
+
+function Ord.takeLine(whole)
+  local made, pasted, form, body = whole:match("^(%d+);(%d+)\t([zr])(.*)$")
+  if form == "z" then
+    local ok, got = pcall(function() return C_EncodingUtil.DecompressString(C_EncodingUtil.DecodeBase64(body)) end)
+    body = ok and got or nil
+  end
+  if not (made and type(body) == "string" and body:find("^SPN1;")) then return end
+  Ord.late = { made = tonumber(made), pasted = tonumber(pasted), line = body }
+  Ord.addLine()
+end
+
 -- a text that came in; not in the middle of a fight or of moving people
 local function take(text, theirs, from)
   if not R.Newer(theirs, stamp()) or not mayShare(me()) then return end
   if inside or moving or posting or setup or inFight() then return C_Timer.After(5, function() take(text, theirs, from) end) end
   if R.Read(text, theirs) then
+    Ord.addLine()
     R.Paint()
     tell("Groups from " .. from .. " are in")
     if not tale then print("SlowPatrol: groups from " .. from .. " are in" .. (data.title and ": " .. data.title or "") .. ".") end
@@ -3771,6 +3811,26 @@ end
 local function compMessage(kind, text, from, sender, channel)
   Ord.relead()
   if not mayShare(me()) or not mayShare(from.name) then return end
+  if kind == "cn" then
+    if channel ~= "WHISPER" then return end
+    local id = from.name .. ";cn"
+    boxes[id], Ord.lineAt = boxes[id] or {}, GetTime()
+    local whole = R.Collect(boxes[id], VERSION .. ";" .. text, COMP_PARTS)
+    if whole then
+      boxes[id] = nil
+      Ord.takeLine(whole)
+    end
+    return
+  end
+  local askedMade, askedPasted = text:match("^(%d+);(%d+);n$")  -- only the line: groups are there, it is not
+  if kind == "cq" and askedMade then
+    local mark = stamp()
+    local _, line = Ord.split(db.text or "")
+    if channel == "WHISPER" and line and tonumber(askedMade) == mark.made and tonumber(askedPasted) == mark.pasted then
+      Ord.sendLine(line, mark, sender, from.name)
+    end
+    return
+  end
   if kind == "cd" then
     if channel ~= "WHISPER" or not want then return end
     want.at = GetTime()
@@ -3780,7 +3840,10 @@ local function compMessage(kind, text, from, sender, channel)
     if not whole then return end
     boxes[id], want = nil, nil
     local got, theirs = R.Unpack(whole)
-    if got and R.Parse(got) then take(got, theirs, from.name) end
+    if got and R.Parse(got) then
+      Ord.lineAt = GetTime()  -- its line, if it has one, is on the way
+      take(got, theirs, from.name)
+    end
     return
   end
   local made, pasted = text:match("^(%d+);(%d+)$")
@@ -3793,10 +3856,15 @@ local function compMessage(kind, text, from, sender, channel)
       enqueue("cq", { VERSION .. ";cq;" .. text }, function(why) if why then want = nil end end, sender)
     elseif channel == "RAID" and R.Newer(own_, theirs) then
       announce(sender)
+    elseif data and not data.needs and theirs.made == own_.made and theirs.pasted == own_.pasted
+      and GetTime() - (Ord.lineAt or -LOST) >= LOST then  -- the line got lost (a boss pull, a reload): ask for it
+      enqueue("cq", { VERSION .. ";cq;" .. text .. ";n" }, function() end, sender)
     end
   elseif channel == "WHISPER" and db.text and theirs.made == own_.made and theirs.pasted == own_.pasted then
     compNr = compNr + 1
-    enqueue("cd" .. from.name, R.Chunks(R.Pack(db.text, own_), session, compNr, "cd"), function() end, sender, true)
+    local rest, line = Ord.split(db.text)
+    enqueue("cd" .. from.name, R.Chunks(R.Pack(rest, own_), session, compNr, "cd"), function() end, sender, true)
+    if line then Ord.sendLine(line, own_, sender, from.name) end  -- waits behind every officer's groups
   end
 end
 
@@ -4112,7 +4180,7 @@ function R.Message(prefix, text, channel, sender)
   if prefix ~= PREFIX or channel ~= "RAID" and channel ~= "WHISPER" or type(text) ~= "string" or type(sender) ~= "string" or not db or not IsInRaid() then return end
   local from, name = memberOf(sender), me()
   if not from or not name then return end
-  local comp, words = text:match("^" .. VERSION .. ";(c[vqd]);(.+)$")
+  local comp, words = text:match("^" .. VERSION .. ";(c[vqdn]);(.+)$")
   if comp then
     if from.name ~= name then compMessage(comp, words, from, sender, channel) end
     return
