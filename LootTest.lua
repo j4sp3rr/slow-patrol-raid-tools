@@ -12,6 +12,7 @@ local PEOPLE = { Thornbark = { "DRUID", 1030, 360 }, Vexa = { "ROGUE", 1057, 396
 local PUG = "Grubnatz"
 local ITEM, NAME = 1, "Heart of the Drowned Grove"
 local PLAN, PLAN_NAME = 2, "Schematic: Pretend Scope"
+local SHARD, SHARD_NAME = 277178, "Corrupted Sorrowful Shard"  -- one nobody can wear
 -- what the addons of the others "found": one can learn it, one knows it, Vexa is never checked
 local CHECKS = { { "Thornbark", "can" }, { "Old Marrow", "known" } }
 local ANSWERS = { { 2, "Thornbark", "bis" }, { 3, "Pippa Quill", "bis" }, { 4, "Brisket", "bis" }, { 5, "Vexa", "major" }, { 6, "Mirelle", "major" },
@@ -164,6 +165,24 @@ local function replies(vote, now)
   for i, name in ipairs({ "Thornbark", "Vexa", "Pippa Quill" }) do  -- Vexa and Pippa are never checked; one of them may be you
     if name ~= me then after(i + 1, function() M.Answered(vote.id, name, "need", name) end) end
   end
+end
+
+-- after your own answer on the shard: two others roll, the vote closes, and the highest roll is awarded, so the card names it
+local function rolled(vote, now)
+  local me, others = V.Me(), {}
+  for _, name in ipairs({ "Thornbark", "Vexa", "Pippa Quill" }) do
+    if name ~= me then others[#others + 1] = name end
+  end
+  local function after(s, fn) if now then fn() else later(s, fn) end end
+  after(1, function()
+    for i = 1, 2 do M.Answered(vote.id, others[i], "roll", others[i]) end
+  end)
+  after(3, function()
+    M.Close(vote)
+    M.Roll(others[1], 12, 1, 100)
+    M.Roll(others[2], 47, 1, 100)
+  end)
+  after(5, function() M.Win(vote) end)
 end
 
 -- the loot master's pretend vote of "An item drops": answered by the others, and it does not run out while you look
@@ -543,7 +562,7 @@ local CHAPTERS = {
       done = function() return v and v.awarded and L.Undone(V.Entries())[v.awarded.id] ~= nil end,
       skip = function() if v and v.awarded then M.Change(v.awarded.id, "undo", "mistake") end end },
   } },
-  { key = "recipes", name = "Recipes", course = "loot", steps = {
+  { key = "recipes", name = "Recipes", course = "loot", v = 2, steps = {
     { words = "A recipe is up: **Need** or **Pass** on its card. The others answer too.",
       at = "pop", show = function(again)
         M.Hide()
@@ -569,6 +588,33 @@ local CHAPTERS = {
       end,
       at = "lootnow", point = function() return M.Part("list") end,
       leave = function() M.Hide() end },
+    { new = 2, words = "Nobody can wear a shard, so it is **Roll or Pass**. Press **Roll**: the highest roll wins, for 0 GP.",
+      small = "Raid control ticks **Roll or Pass** for such items. Tick or untick it for any item not put up yet.",
+      at = "pop", show = function(again)
+        M.Hide()
+        if again and v then return V.Reopen() end
+        V.CloseVotes()
+        V.MarkRoll(SHARD, true)  -- in the tour's own record: the game knows nothing of this item
+        M.Put("item:" .. SHARD, nil, SHARD_NAME)
+        M.Hide()
+        v = M.votes[#M.votes]
+        if v then V.ShowVote(V.Mine(v.id)) end
+      end,
+      point = function()
+        local card = v and V.Mine(v.id)
+        return V.Part(card, card and card.winner and "results" or "tiers")
+      end,
+      done = function()
+        local mine = v and v.answers[V.Me()]
+        if not (mine and mine.tier) then return false end
+        rolled(v)
+        return true
+      end,
+      skip = function()
+        if not v then return end
+        M.Answered(v.id, V.Me(), "roll", V.Me())
+        rolled(v, true)
+      end },
   } },
   { key = "bosses", name = "Bosses and the end", course = "loot", v = 2, steps = {
     { new = 2, words = function()
@@ -1210,7 +1256,7 @@ local function evening(between)  -- between chapters the main window stays
     pick = { checked = {}, said = {}, rare = "collector", unc = "collector" }, wish = { v = now - 3600, lists = {} } }
   for name, letter in pairs(LISTS) do pretend.wish.lists[name] = { at = now - 7200, items = { [ITEM] = letter or nil } } end
   pretend.wish.lists[me] = { at = now - 7200, items = { [ITEM] = "m" } }  -- yours: the white edge at the vote
-  fake = { guild = guild, group = group, loc = { [ITEM] = "INVTYPE_TRINKET", [PLAN] = "" }, items = { [ITEM] = NAME, [PLAN] = PLAN_NAME },
+  fake = { guild = guild, group = group, loc = { [ITEM] = "INVTYPE_TRINKET", [PLAN] = "", [SHARD] = "" }, items = { [ITEM] = NAME, [PLAN] = PLAN_NAME, [SHARD] = SHARD_NAME },
     recipe = { [PLAN] = 3 },
     roster = function()
       return { names = table.concat(names, "|"), total = #names, inside = #names - 1, online = online, leader = me, zone = "Barrow Deeps" }
