@@ -2114,6 +2114,7 @@ local function changeOptions(e, back)
 end
 
 local function change(self)
+  if self.row then return V.hand.Back(self.row) end
   local e, back = self.entry, self.back
   local id, recipe = e.id, e.tier == "need"
   M.Choose(self, changeOptions(e, back), function(what)
@@ -2177,7 +2178,8 @@ local function paintDone(list)
     else
       words = join(date("%H:%M", r.handed), V.Color(r.who), r.purpose == "de" and "to the disenchanter" or "to the bank")
     end
-    local can = e and (not x.undone or #changeOptions(e, true) > 0)
+    local back = not e and r.who == V.Me()  -- kept for the bank or to disenchant: a slip is put right here
+    local can = back or e and (not x.undone or #changeOptions(e, true) > 0)
     local wide = LISTW - 46 - (can and l.change.need + T.gap or 0)
     l.icon:SetTexture(V.Icon(e and e.item or r.item))
     l.icon:ClearAllPoints()
@@ -2191,7 +2193,8 @@ local function paintDone(list)
     end
     set(l.sub, rest and first .. "\n" .. rest or first, 42, y + 22, wide)
     if can then
-      l.change.entry, l.change.back = e, x.undone and true or false
+      l.change.entry, l.change.back, l.change.row = e, x.undone and true or false, back and r.id or nil
+      l.change:SetText(back and "Back" or "Change")
       at(l.change, LISTW - 4 - l.change.need, y + 7)
       U.Able(l.change, V.Locked() and V.LOCK or nil)
     else

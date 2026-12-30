@@ -12,6 +12,7 @@
 - Once you import the groups of a new raid, Overview and the tab Night show that raid, not the last one; the last raid stays one click away on Overview
 - The addon's own tooltips stay on the screen
 - Typing a price, a vote time or an item in Raid control while a vote runs no longer loses the cursor
+- What the one holding the loot keeps (their own win, for the guild bank, to disenchant) no longer stays on Now: it goes to Done at once, where Undo or **Back** puts a slip right
 
 # 1.2.0
 

@@ -304,6 +304,48 @@ local function pending()
   return out
 end
 
+-- what the one who holds it keeps (won, for the bank or to disenchant themselves) has no trade to wait for: it is handed over at once.
+-- Its copy in the bags counts as one that was there before, so the next scan does not list it as new
+local function keptByMe(r)
+  local me = V.Me()
+  if r.state == "bags" and not r.over and db.handBase then db.handBase[r.item] = (db.handBase[r.item] or 0) + 1 end
+  r.state, r.handed = "handed", V.Now()
+  if V.testing or not V.InRaid() then
+    mem.said[r.id] = nil
+  else
+    local key = mem.said[r.id] and mem.said[r.id].key or r.award or "r" .. r.id
+    mem.said[r.id] = nil
+    -- as before a trade and after it: the others mark their line as gone to the bank or the disenchanter
+    if r.purpose ~= "won" then V.Send(V.HAND, ("I;%d;%s;%s;-;%s"):format(r.item, key, r.purpose, me), "RAID") end
+    V.Send(V.HAND, ("H;%d;%s;%s"):format(r.item, key, me), "RAID")
+  end
+  if not V.testing then
+    for _, f in ipairs(handedTo) do U.Try({ f = f }, "f", r, me, {}) end
+  end
+end
+
+-- kept, and back on the list after all
+local function again(r)
+  local base = db.handBase
+  if base and base[r.item] then base[r.item] = base[r.item] > 1 and base[r.item] - 1 or nil end
+  r.was = r.award or r.was
+  r.state, r.handed, r.award, r.purpose, r.who, r.vote = "bags", nil, nil, nil, nil, nil
+end
+
+-- the Done tab's Back for what the holder kept for the bank or to disenchant: no award there to undo
+function H.Back(id)
+  local r = find(id)
+  if not (r and r.state == "handed" and r.who == V.Me() and not r.award) then return end
+  again(r)
+  H.Changed()
+end
+
+-- another officer holds what this award gave
+local function elsewhere(award)
+  local other = claimed(award)
+  return other and (L.Seq(award) == other or L.Seq(award) ~= V.Me() and other < V.Me())
+end
+
 -- an award belongs to a row: by item, open row, in the order put up
 local function link()
   local entries, now = V.Entries(), V.Now()
@@ -311,14 +353,15 @@ local function link()
   local used = {}
   for id in pairs(db.handUsed) do used[id] = true end
   for _, r in ipairs(rows()) do
+    -- the own win undone or given on in Done, or it turns out another officer holds that one
+    if r.state == "handed" and r.who == V.Me() and r.award and (undone[r.award] or elsewhere(r.award)) then again(r) end
     if r.state ~= "handed" then
       if r.award then
-        local other = claimed(r.award)
         if db.handUsed[r.award] then
           r.award, r.purpose, r.who, r.vote = nil, nil, nil, nil
         elseif undone[r.award] then
           r.was, r.award, r.purpose, r.who, r.vote = r.award, nil, nil, nil, nil
-        elseif other and (L.Seq(r.award) == other or L.Seq(r.award) ~= V.Me() and other < V.Me()) then  -- another officer holds that one
+        elseif elsewhere(r.award) then  -- another officer holds that one
           r.award, r.purpose, r.who, r.vote = nil, nil, nil, nil
         end
       end
@@ -366,6 +409,10 @@ local function link()
       best.vote = of
       if mem.giving == best.id then mem.giving = nil end
     end
+  end
+  local me = V.Me()
+  for _, r in ipairs(rows()) do  -- also the rows stuck from before an update. seen: it is in the bags, or was
+    if r.state ~= "handed" and r.seen and r.purpose and r.who == me then keptByMe(r) end
   end
 end
 
