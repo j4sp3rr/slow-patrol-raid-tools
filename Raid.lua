@@ -3746,6 +3746,7 @@ function R.Read(text, from)
 end
 
 R.Title = told(function() Ord.relead() return data and data.title end)
+function R.BroughtAt() return db and db.text and db.stamp and db.stamp.pasted end  -- Options, Import
 
 -- for the tour (LootTest.lua): "bar" the Boss bar while it shows, "own" true while your own job's window shows
 -- ---- the tour's tank steps, on the invented raid

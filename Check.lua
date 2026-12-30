@@ -361,25 +361,30 @@ local function popup()
   if not v then return end
   if not pop then
     pop = V.Window("SlowPatrolUpdate", "updateWindow", "DIALOG", 0, 80, "CENTER", true)
+    local wide = math.max(WIDE, U.Width(URL, T.body) + 2 * T.pad + 48)  -- the whole address, with room for another font
     V.Title(pop, "Update")
     local function text(height, hex, y)
       local t = U.Text(pop, height, hex, true)
       t:SetPoint("TOPLEFT", T.pad, -y)
-      t:SetWidth(WIDE - 2 * T.pad)
+      t:SetWidth(wide - 2 * T.pad)
       return t
     end
     pop.says = text(T.body, T.head, 40)
     text(T.small, T.why, 62):SetText("Get it with the CurseForge app, or from the address below. The game cannot open a web page: copy the address into your browser.")
     pop.field = U.Field(pop)
     pop.field.holder:SetPoint("TOPLEFT", T.pad, -100)
-    pop.field.holder:SetSize(WIDE - 2 * T.pad, T.high)
+    pop.field.holder:SetSize(wide - 2 * T.pad, T.high)
     -- it never takes the keyboard by itself: the player may be walking. A click selects the address
-    U.On(pop.field, "OnEditFocusGained", function(self) self:HighlightText() end)
-    U.On(pop.field, "OnMouseUp", function(self) self:HighlightText() end)
+    local function select(self)  -- selected, and shown from its start
+      self:HighlightText()
+      self:SetCursorPosition(0)
+    end
+    U.On(pop.field, "OnEditFocusGained", select)
+    U.On(pop.field, "OnMouseUp", select)
     U.On(pop.field, "OnTextChanged", function(self)  -- typing cannot spoil the address
       if self:GetText() ~= URL then
         self:SetText(URL)
-        self:HighlightText()
+        select(self)
       end
     end)
     U.On(pop.field, "OnEscapePressed", function() U.Shut(pop) end)
@@ -387,11 +392,12 @@ local function popup()
     text(T.small, T.why, 148):SetText("Shown at most once a day until you have the new version. The Overview page says it the rest of the time.")
     local close = U.Button(pop, "Close", function() U.Shut(pop) end)
     close:SetPoint("TOPRIGHT", -T.pad, -184)
-    pop:SetSize(WIDE, 184 + T.high + T.pad)
+    pop:SetSize(wide, 184 + T.high + T.pad)
   end
   pop.says:SetText(("Version %s is out. You have %s."):format(v, own()))
   pop:Show()
   pop.field:SetText(URL)
+  pop.field:SetCursorPosition(0)
   db().day = date("%Y-%m-%d", V.Now())
 end
 

@@ -17,16 +17,20 @@ local RECENT = 12 * 3600
 local PAGES = { { "tonight", "Overview" }, { "loot", "Loot" }, { "bosses", "Bosses", "lead" }, { "recruit", "Recruit", "lead" },
   { "learn", "Tutorial" }, { "options", "Options" } }
 -- the parts of Options: a row on its page, no line of their own in the list of pages
-local PARTS = { { "general", "General" }, { "votes", "Votes" }, { "job", "Your assignments" }, { "loottonight", "Loot tonight", "officer" } }
+local PARTS = { { "general", "General" }, { "votes", "Votes" }, { "job", "Your assignments" }, { "loottonight", "Loot tonight", "officer" },
+  { "import", "Import", "import" } }
 local PART = {}
 for _, p in ipairs(PARTS) do PART[p[1]] = p[2] end
 local BAR = { { "votes", "Votes" }, { "won", "Your loot" }, { "me", "Your assignments" }, { "standings", "Standings" },
-  { "raidbar", "Boss bar", "lead" }, { "loot", U.RAIDWIN, "officer" } }
+  { "raidbar", "Boss bar", "lead" }, { "loot", U.RAIDWIN, "officer" },
+  { "check", "Addon check", "officer" } }
 
 local function forRole(list, role)
   local out = {}
   for _, x in ipairs(list) do
-    if not x[3] or x[3] == "lead" and role.lead or x[3] == "officer" and role.officer then
+    -- import: who leads or collects, and who the website has no list of raid leaders for yet
+    if not x[3] or x[3] == "lead" and role.lead or x[3] == "officer" and role.officer
+      or x[3] == "import" and (role.lead or role.officer or not role.listed) then
       out[#out + 1] = { key = x[1], label = x[2] }
     end
   end
@@ -414,6 +418,10 @@ local function bar(key)
   elseif key == "me" then
     if not f then return "not loaded", NOTLOADED end
     return f.meHidden and "hidden" or "shown", nil, not f.meHidden
+  elseif key == "check" then
+    if not ns.Check then return "not loaded", NOTLOADED end
+    local open = try(ns.Check, "Shown")
+    return try(ns.Check, "State"), nil, open
   elseif key == "raidbar" then
     if not f then return "not loaded", NOTLOADED end
     return f.bar and "shown" or "hidden", nil, f.bar
@@ -432,6 +440,7 @@ local PRESS = {
   standings = function() try(V, "ToggleStandings") end,
   raidbar = function() try(Raid, "ToggleBar") end,
   loot = function() try(M, try(M, "Shown") and "Hide" or "Toggle") end,
+  check = function() try(ns.Check, try(ns.Check, "Shown") and "Hide" or "Open") end,
 }
 -- ---- the list "Windows": every window with its state in words, on the Boss bar and behind the minimap button's right click (design C4)
 
@@ -485,7 +494,7 @@ function H.Windows(anchor)
   local now = roles()
   local keys = {}
   for _, d in ipairs(H.Bar(now)) do
-    if d.key == "raidbar" then table.insert(keys, 1, d) else keys[#keys + 1] = d end
+    if d.key == "raidbar" then table.insert(keys, 1, d) elseif d.key ~= "check" then keys[#keys + 1] = d end  -- after Tank order, below
   end
   if now.lead then keys[#keys + 1] = { key = "notes", label = WINDOWS.notes.label } end
   if now.lead or try(Raid, "Asked") then keys[#keys + 1] = { key = "order", label = WINDOWS.order.label } end
@@ -505,7 +514,8 @@ end
 
 -- the longest words under each name, so that a button never changes its width
 local LONGEST = { votes = "none running", won = "20 waiting", me = "not loaded", standings = "not loaded",
-  raidbar = "not loaded", loot = "not loaded" }
+  raidbar = "not loaded", loot = "not loaded",
+  check = "40 without the addon" }
 
 local function layBar()
   local x = T.pad + 58
@@ -715,11 +725,9 @@ local function buildTonight()
   local y = 8 + #FACTS * FACT
   local room = content - x - T.pad
   -- the officers' ninth line: who lacks the addon (Check.lua)
-  f.addon = { text(f, T.body, T.label, x, y, DT - 6), text(f, T.body, T.white, x + DT, y, room - DT - 110),
-    text(f, T.small, T.why, x + DT, y + 17, room - DT - 110) }
+  f.addon = { text(f, T.body, T.label, x, y, DT - 6), text(f, T.body, T.white, x + DT, y, room - DT),
+    text(f, T.small, T.why, x + DT, y + 17, room - DT) }
   f.addon[1]:SetText("Addon")
-  f.check = U.Button(f, "Addon check", function() try(ns.Check, "Open") end)
-  f.check:SetPoint("TOPRIGHT", -T.pad, -y)
   local rule = U.Line(f, T.rule)
   f.what = { text(f, T.small, T.label, x, 0, room), text(f, T.body, T.white, x, 0, room), text(f, T.body, T.white, x, 0, room),
     text(f, T.small, T.why, x, 0, room) }
@@ -816,7 +824,6 @@ local function paintTonight(f)
     show(t, words_ ~= nil)
     if i > 1 and words_ then t:SetText(i == 2 and words_ or more) end
   end
-  show(f.check, words_ ~= nil)
   f.place(words_ ~= nil)
   local picked_ = found
   found = found or lines[#lines]  -- nothing chosen: the newest line, so that no part is empty
@@ -1068,9 +1075,6 @@ local function firstSizes(f, y)
 end
 
 local function paintOptions(f)
-  for _, x in ipairs(f.pasting or {}) do
-    if not role.listed or role.lead or role.officer then x:Show() else x:Hide() end
-  end
   if f.sizes then
     local any = U.Sized()
     U.Able(f.sizes, not any and "No window has another size" or nil)
@@ -1135,16 +1139,39 @@ local function general()
   end
   local f = buildOptions(list)
   firstSizes(f, BELOW + 44 * #list)
-  -- as on the old page Addon, for who has no button at the top too (no list of raid leaders yet)
-  local name = text(f, T.body, T.label, T.pad, BELOW + 44 * (#list + 1) + 5, 190)
-  name:SetText("Text from the website")
-  f.paste = U.Button(f, "Paste from the website", function() shell.paste() end)
-  f.paste:SetPoint("TOPLEFT", T.pad + U.OPTION_BUTTON, -(BELOW + 44 * (#list + 1)))
-  f.pasting = { name, f.paste }
   return f
 end
 
 local function has(name) return type(_G[name]) == "function" end
+
+-- what the website's text last brought in, as far as the addon keeps when
+local function brought()
+  local out = {}
+  local function add(words_, at)
+    if at and at > 0 then out[#out + 1] = words_ .. " " .. (date("%d %b %H:%M", at):gsub("^0", "")) end
+  end
+  add("Raid groups and bosses: pasted", Raid and try(Raid, "BroughtAt"))
+  add("Loot prices and points: copied on the website", V and try(V, "SiteAt"))
+  local at = 0
+  for _, t in ipairs({ SlowPatrolDB.results or {}, SlowPatrolDB.texts or {} }) do
+    for _, r in pairs(t) do at = math.max(at, r.at or 0) end
+  end
+  add("Gear checks and open places: pasted", at)
+  return #out > 0 and table.concat(out, "\n") or "Nothing brought in yet."
+end
+
+-- Options, Import: what the website's text holds, the button, and when it last came
+local function buildImport()
+  local f = frame()
+  local room = content - 2 * T.pad
+  text(f, T.body, T.white, T.pad, BELOW, room, true):SetText(
+    "Copy for the addon on the website, then paste it here: raid groups and boss notes, loot prices and points, gear checks and open places.")
+  f.paste = U.Button(f, "Paste from the website", function() shell.paste() end)
+  f.paste:SetPoint("TOPLEFT", T.pad, -(BELOW + 44))
+  text(f, T.body, T.label, T.pad, BELOW + 88, room):SetText("Last brought in")
+  f.last = text(f, T.small, T.why, T.pad, BELOW + 108, room, true)
+  return f
+end
 
 local function voteOptions()
   local function both(on, off) return function() return { { on, true }, { off, false } } end end
@@ -1293,10 +1320,11 @@ end
 -- ---------------------------------------------------------------- pages
 
 local BUILD = { tonight = buildTonight, loot = buildLoot, general = general, votes = voteOptions, job = jobOptions,
-  loottonight = buildLootTonight, learn = buildLearn }
+  loottonight = buildLootTonight, learn = buildLearn, import = buildImport }
 painters = { tonight = paintTonight, loot = paintLoot, general = paintOptions, votes = paintOptions, job = paintOptions,
   learn = paintLearn,
-  loottonight = function(f) if f.form then f.form:paint() end end }
+  loottonight = function(f) if f.form then f.form:paint() end end,
+  import = function(f) f.last:SetText(brought()) end }
 
 -- the grey controls of the open page, for the line under it
 local function greys()
@@ -1455,7 +1483,7 @@ local function listed(key)
 end
 
 function H.Go(key, force)
-  if key == "options" then key = PART[db().part] and db().part or "general" end
+  if key == "options" then key = PART[db().part] and listed(db().part) and db().part or "general" end
   if not (listed(key) or force and key) then key = current or "tonight" end
   if role.listed and not role.lead and (key == "bosses" or key == "recruit") then key = "tonight" end  -- not by a command either
   if not (BUILD[key] or key == "recruit" or key == "bosses") then key = "tonight" end  -- a page that is gone
@@ -1587,7 +1615,6 @@ function H.Part(what)
   local kind, key = what:match("^(%a+):(%a+)$")
   if kind == "bar" then return shownOf(barButtons, { { key = key } }) end
   if kind == "nav" then return shownOf(PART[key] and tabButtons or nav, { { key = key } }) end
-  if what == "check" and current == "tonight" then return { frames.tonight.check }, win end
   local out = {}
   if what == "facts" and current == "tonight" then
     for _, fact in ipairs(frames.tonight.facts) do

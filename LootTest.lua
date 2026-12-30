@@ -597,13 +597,6 @@ local CHAPTERS = {
       small = "Grey here: a pretend evening has nothing to copy.",
       at = "lootwindow", show = started, point = function() return M.Part("copy") end },
   } },
-  { key = "check", name = "Addon check", course = "loot", v = 10, steps = {
-    { new = 10, words = "Who has no addon, or an older one? Click **Addon check**. **Check now** asks again, **Skip this raid** leaves out somebody you know about. Nothing goes to chat.",
-      small = "Also /sp who and the list Windows. It asks by itself when somebody joins and every 5 minutes, never in a boss fight.",
-      at = "tonight", point = hub("check"),
-      done = function() return U.Try(ns.Check, "Shown") end, skip = function() U.Try(ns.Check, "Open") end,
-      leave = function() U.Try(ns.Check, "Hide") end },
-  } },
 }
 local BY = {}
 for _, c in ipairs(CHAPTERS) do BY[c.key] = c end

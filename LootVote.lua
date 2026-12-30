@@ -101,6 +101,7 @@ function V.Resolve(sender, set)
 end
 
 function V.SiteSecs() return (db.settings or {}).secs or L.SECS end
+function V.SiteAt() return db.settings and db.settings.v end  -- when the website's loot text was copied there
 
 -- how long a vote runs: a number typed in Options or in Raid control; empty: the website's.
 -- Kept while it is typed: a click on Put up does not take the cursor out of a field, and Enter is not needed
