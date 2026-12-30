@@ -166,6 +166,8 @@ function T.Whole(s)
       -- a gear check, whatever the name typed by hand: "night", "price" or "R" is a player there
       if result and (part == "SPR1" or not part) then score, raid, loot = false, false, false end
       result = result and not raid and not loot
+      -- a score line the reader cannot take is counted by it, not a sign of a cut: the scores' own first words
+      if part == "SPW1" and (k == "N" and two:match("^%d+$") or (k == "T" or k == "H" or k == "M" or k == "R") and two:match("^%u+$")) then raid = false end
       if score or raid or loot or result then
         ours = true
         if part == "SPC1" and (loot or score or result) or part == "SPL1" and (raid or score or result)
@@ -391,20 +393,57 @@ if ns then ns.Paste = P end
 local function count(n, word) return n .. " " .. word .. (n == 1 and "" or "s") end
 
 local NOLEAD = "Groups and scores not kept: the website does not mark you Raid leader"
+local ONLYWISH = "Cannot import: only your own wish list is taken here. Copy for the addon on Your page of the website."
+
+-- neither officer nor raid leader: their Import takes their own wish list and nothing else. Who leads is what the pages go by
+-- (the website's list, else raid assist or "Always"); a list of raid leaders in the text itself counts first
+function P.Raider(lead)
+  local V, U = ns.LootVote, ns.UI
+  local r = U.Try(ns.Hub, "Roles")
+  if not r then
+    local me = U.Try(V, "Me")
+    r = { officer = U.Try(V, "Officer", me), lead = U.Try(V, "Lead", me) ~= false }
+  end
+  if lead == nil then lead = r.lead end
+  return not (lead or r.officer)
+end
 
 -- -> may it be imported, and the line under the box. The line begins with what it is, so it never hangs on its colour
 function P.Judge(text)
   local V, Raid, Text = ns.LootVote, ns.Raid, T
   if (text or ""):match("^%s*$") then return false, "Nothing to import yet: paste a text from the website." end
-  if ns.practice then return false, "Cannot import: practice is on. Stop practice first." end
+  if ns.practice then  -- a practice scenario takes the codes it made itself, into the pretend record
+    local ok, words = ns.UI.Try(ns, "PracticeImport", text)
+    if words then return ok, words end
+    return false, "Cannot import: practice is on. Stop practice first."
+  end
   if V and V.testing and V.fake then return false, "Cannot import: the tutorial is on. Close it first." end
+  local restart = "Cannot import: restart the game to finish the update."  -- /reload brings no new file
+  if not ns.Code and text:match("^%s*!SP%d+!") or not ns.Wish and text:match("^%s*SPB1;") then return false, restart end
+  local inner, broken
+  if ns.Code then inner, broken = ns.Code.Open(text) end
+  if inner == false then return false, "Cannot import: " .. broken end
+  local coded = inner ~= nil
+  text = inner or text
+  if not ns.Wish and text:match("^%s*SPB1;") then return false, restart end
+  local name, list = ns.UI.Try(V, "JudgeWish", text, coded)
+  if name == false then return false, "Cannot import: " .. list end
+  if name then
+    local words = "Comes in: your wish list, " .. count(ns.Wish.Count(list), "item") .. "."
+    local mine = ns.UI.Try(V, "MyWish")
+    if not (mine and list.at < mine.at) then return true, words end
+    return true, "Warning: This code is older than yours. " .. words, "this code is older than yours"
+  end
   if not Text.Whole(text) then return false, "Cannot import: " .. Text.NOTWHOLE .. "." end
   local loot, rest = nil, text
-  if V then loot, rest = ns.UI.Try(V, "Preview", text) end
+  if V then loot, rest = ns.UI.Try(V, "Preview", text, coded) end
   rest = rest or text
   local me = ns.UI.Try(V, "Me")
-  local lead
-  if loot and not loot.noguild then lead = loot.lead else lead = ns.UI.Try(V, "Lead", me) end
+  local named  -- what the list of raid leaders would say after this text; nil: no list
+  if loot and not loot.noguild then named = loot.lead end
+  local lead = named
+  if lead == nil then lead = ns.UI.Try(V, "Lead", me) end
+  if P.Raider(named) then return false, ONLYWISH end  -- so a new raid leader's first paste counts
   local groups, skipped
   if Raid then groups, skipped = ns.UI.Try(Raid, "Parse", rest) end
   local players = 0  -- counted here: an older Raid.lua has no R.Count

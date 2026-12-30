@@ -415,6 +415,7 @@ end
 N.Ask = ask
 function N.Key() return db and db.night and db.night.key or nil end
 function N.Running() return db and db.night and true or false end
+function N.Start() return db and db.night and db.night.start or nil end
 
 local groupText, groups
 -- the website's groups, when they are pasted
@@ -806,6 +807,7 @@ function N.Begin(auto)
   db.night = n
   gone = nil
   quiet("start")
+  U.Try(ns.WishSync, "Night", n.key)
   if late then
     askLate(n)
   else  -- by hand as well: it gives real EP, so a slip needs its Undo
@@ -994,7 +996,8 @@ function N.Message(text, channel, sender)
     if GetTime() - born >= CALM and (place(list, me) or 9) < (place(list, from) or 9) then return tell() end
   end
   if V.testing then V.test.Stop(false, "a raid night started", true) end  -- a real night runs
-  if not n or n.key ~= key or n.start ~= f[1] then n = { key = key, done = {}, made = {} } end
+  local new = not n or n.key ~= key or n.start ~= f[1]
+  if new then n = { key = key, done = {}, made = {} } end
   n.start, n.stop, n.by, n.boss, n.late = f[1], f[2], from, f[5], f[6] > 0 and f[6] or nil
   n.ep = { start = f[7], every = f[8], tick = f[9], boss = f[10] }
   if f[3] == 1 then n.done.start = true end
@@ -1002,6 +1005,7 @@ function N.Message(text, channel, sender)
   db.night = n
   quiet("start")
   quiet("end")
+  if new then U.Try(ns.WishSync, "Night", n.key) end
   N.Paint()
 end
 
@@ -1056,6 +1060,19 @@ function N.PaintTab()
   end
   w.chat:SetText("Guild chat: " .. (db.quiet and "off" or "on"))
   w.chat:SetPoint("TOPLEFT", T.pad, -y)
+  y = y + T.high + 8
+  local wishes, amber, names
+  if ns.WishSync then wishes, amber, names = U.Try(ns.WishSync, "Words") end
+  w.wish[1]:SetPoint("TOPLEFT", T.pad, -y)
+  w.wish[2]:SetPoint("TOPLEFT", T.pad + 100, -y)
+  w.wish[2]:SetText(wishes or "")
+  U.Ink(w.wish[2], amber and T.amber or T.white)
+  w.names = names
+  w.over:SetSize(w.wish[2]:GetWidth(), math.max(math.ceil(w.wish[2]:GetStringHeight() or 0), 16))
+  w.over:SetPoint("TOPLEFT", T.pad + 100, -y)
+  for _, x in ipairs({ w.wish[1], w.over }) do
+    if wishes then x:Show() else x:Hide() end
+  end
   if not painting then
     painting = true
     C_Timer.After(1, everySecond)
@@ -1082,6 +1099,7 @@ function N.Wide(wide)
   if not (w and w.note) then return end
   w.note:SetWidth(wide - 2 * T.pad)
   for _, r in ipairs(w.rows) do r[2]:SetWidth(wide - 2 * T.pad - 100) end
+  w.wish[2]:SetWidth(wide - 2 * T.pad - 100)
 end
 
 function N.Panel(host, top)
@@ -1106,6 +1124,28 @@ function N.Panel(host, top)
     w.rows[i][1]:SetText(words)
     w.rows[i][2]:SetWidth(WIDE - 2 * T.pad - 100)
   end
+  w.wish = { U.Text(host, T.body, T.label), U.Text(host, T.body, T.white, true) }
+  w.wish[1]:SetText("Wish lists")
+  w.wish[2]:SetWidth(WIDE - 2 * T.pad - 100)
+  -- the names behind the number: on mouse-over, and a click keeps them up (never printed: the window may be seen by others)
+  w.over = CreateFrame("Frame", nil, host)
+  w.over:EnableMouse(true)
+  local function names(self)
+    if not w.names then return end
+    GameTooltip:SetOwner(self, "ANCHOR_TOP")
+    GameTooltip:SetText("No list here")
+    for _, name in ipairs(w.names) do GameTooltip:AddLine(name, 1, 1, 1) end
+    GameTooltip:Show()
+  end
+  U.On(w.over, "OnEnter", names)
+  U.On(w.over, "OnLeave", function() if not w.pinned then GameTooltip:Hide() end end)
+  U.On(w.over, "OnMouseUp", function(self)
+    w.pinned = not w.pinned or nil
+    if w.pinned then names(self) else GameTooltip:Hide() end
+  end)
+  U.On(w.over, "OnHide", function()
+    if w.pinned then w.pinned = nil GameTooltip:Hide() end
+  end)
 end
 
 local function open(how)
@@ -1139,6 +1179,10 @@ end
 
 -- for the tour (LootTest.lua): Add missed boss, or a question's buttons (words: that one)
 function N.Part(where, words)
+  if where == "wish" then
+    if shownTab() then return { w.wish[2] }, V.master.Frame() end
+    return
+  end
   if where == "boss" then
     if shownTab() then return { w.boss }, V.master.Frame() end
     return

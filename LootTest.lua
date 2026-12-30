@@ -16,6 +16,8 @@ local PLAN, PLAN_NAME = 2, "Schematic: Pretend Scope"
 local CHECKS = { { "Thornbark", "can" }, { "Old Marrow", "known" } }
 local ANSWERS = { { 2, "Thornbark", "bis" }, { 3, "Pippa Quill", "bis" }, { 4, "Brisket", "bis" }, { 5, "Vexa", "major" }, { 6, "Mirelle", "major" },
   { 7, "Dunmoor", "minor" }, { 8, "Old Marrow", "pass" }, { 9, "Kettlebell", "os" } }
+-- their pretend wish lists for the item (the letter of the choice, false: a list without it). Dunmoor has none, Brisket answers above theirs
+local LISTS = { Thornbark = "b", ["Pippa Quill"] = "m", Brisket = "m", Vexa = "m", Mirelle = "m", ["Old Marrow"] = false, Kettlebell = "o" }
 local ROLLS = { Thornbark = 71, ["Pippa Quill"] = 38, Brisket = 55, Vexa = 91, Mirelle = 22, Dunmoor = 64, Kettlebell = 12 }
 local SECS, IDLE, LATER, TRIES = 3600, 900, 10, 3  -- a pretend vote does not run out while you look; TRIES: how often the question is closed unanswered
 local WIDE, GAP, OUT, ASK = 320, 12, 5, 380  -- the callout, its distance to the window, how far the ring stands out, the question
@@ -143,7 +145,12 @@ local function answers(vote, now)
   local me = V.Me()
   local function after(s, fn) if now then fn() else later(s, fn) end end
   for _, a in ipairs(ANSWERS) do
-    if a[2] ~= me then after(a[1], function() M.Answered(vote.id, a[2], a[3], a[2]) end) end
+    if a[2] ~= me then
+      after(a[1], function()
+        M.Answered(vote.id, a[2], a[3], a[2])
+        if a[2] == "Pippa Quill" then M.Choice(vote.id, a[2], (N.Start() or V.Now()) - 600, "b") end  -- a newer choice from their own addon, made before the raid
+      end)
+    end
   end
   after(6, function() M.Roll(PUG, 63, 1, 100) end)
 end
@@ -364,7 +371,7 @@ local CHAPTERS = {
       skip = function() end,
       leave = function() U.Try(R(), "PretendClose") end },
   } },
-  { key = "voting", name = "Voting", course = "basics", v = 3, steps = {
+  { key = "voting", name = "Voting", course = "basics", v = 4, steps = {
     { new = 3, words = "All votes are in one window: every item up is a card. Say how much you want it: BiS, Major, Minor, Off spec or Pass. Under each is what it costs in GP.",
       small = "You can change your answer until the time is up. Closed without an answer, the window comes back once with 20 seconds left. A token for other classes shows too, already passed.",
       at = "pop", show = theirs, point = function() return V.Part(v, "tiers") end,
@@ -391,6 +398,13 @@ local CHAPTERS = {
         V.CloseVotes()
         U.Try(V.hand, "Hide")
       end },
+    { new = 4, words = "The white edge and the words **your list** show what you chose on the website. Nothing is pressed for you: click your answer.",
+      small = "To get your list in: on the website, Your page, Copy for the addon. Then type /sp, open **Import** and paste. In a raid with an officer it comes by itself. To see it: page Loot, **Show my list**.",
+      at = "pop", show = function(again)
+        V.CloseVotes()
+        theirs(again, ".list")
+      end, point = function() return V.Part(v, "tiers") end,
+      leave = function() V.CloseVotes() end },
   } },
   { key = "points", name = "Your points", course = "basics", steps = {
     { words = "Everybody's points. EP you earn by raiding, GP you pay for loot, PR is EP divided by GP.",
@@ -434,7 +448,7 @@ local CHAPTERS = {
     { new = 2, words = "**Invite** or **Whisper** per row; Whisper sends the text under the list. The tabs **Whispers** and **Raid** show who wrote you and who is with you.",
       at = "recruit", show = recruits(true), point = main("row") },
   } },
-  { key = "start", name = "Start of the night", course = "loot", v = 3, steps = {
+  { key = "start", name = "Start of the night", course = "loot", v = 4, steps = {
     { words = "A raid night starts by itself: this is its pop-up and the tab Night. Press OK, or Undo to take everything back.",
       show = function()
         night()
@@ -456,8 +470,14 @@ local CHAPTERS = {
       leave = function() U.Try(V.pug, "Unpretend") end },
     { new = 3, words = "Three choices are here: who collects the rest, who disenchants, and how long a vote runs. The first two start empty at every new raid night; the vote time is a number you type, per item; empty it for the website's.",
       at = "lootnow", show = function() N.Hide() M.View("now") end, point = function() return M.Part("choices") end },
+    { new = 4, words = "**Wish lists** says when your lists were read and for whom there is none here.",
+      small = "Click the number for the names. The helper or the website's text brings the lists; officers pass them to each other.",
+      at = "night", show = function()
+        night()
+        N.Hide()
+      end, point = function() return N.Part("wish") end },
   } },
-  { key = "item", name = "An item drops", course = "loot", v = 5, steps = {
+  { key = "item", name = "An item drops", course = "loot", v = 6, steps = {
     { new = 3, words = "Everything you pick up lands in this one window. Put up starts the vote for it. Alt-click an item in your bags to add one.",
       small = "Raid chat hears about the vote only when somebody here has no addon, and always who won.",
       at = "lootnow", show = function(again)
@@ -488,6 +508,9 @@ local CHAPTERS = {
         M.Countdown()
         M.Close(v)
       end },
+    { new = 6, words = "**List** is what each raider chose on the website for this item. \226\137\160 marks an answer above their list. You decide.",
+      small = "A raider's own addon can send a newer choice with the answer; the foot line says how many did.",
+      at = "lootnow", show = onVote, point = function() return M.Part("wishcol") end },
     { new = 2, words = "The vote closed: the lines that want it, best first. Award on a line gives it; the lit one is the proposal.",
       small = "Award writes the GP. A wrong award is put right at the end of this chapter, with Undo.",
       at = "lootnow", show = onVote,
@@ -1114,6 +1137,7 @@ function X.Stop(typed, why, other)
   local back = not why
   if boardWas and back then V.ToggleStandings() end
   V.PaintStandings()
+  U.Try(V, "PaintMine")  -- your own list again, or no window without one
   if V.missed then V.Greet() end  -- the others asked something meanwhile
   V.missed = nil
   repaint()
@@ -1179,7 +1203,9 @@ local function evening(between)  -- between chapters the main window stays
   end
   table.sort(names)
   pretend = { entries = entries, fromSite = {}, settings = { secs = SECS },
-    pick = { checked = {}, said = {}, rare = "collector", unc = "collector" } }
+    pick = { checked = {}, said = {}, rare = "collector", unc = "collector" }, wish = { v = now - 3600, lists = {} } }
+  for name, letter in pairs(LISTS) do pretend.wish.lists[name] = { at = now - 7200, items = { [ITEM] = letter or nil } } end
+  pretend.wish.lists[me] = { at = now - 7200, items = { [ITEM] = "m" } }  -- yours: the white edge at the vote
   fake = { guild = guild, group = group, loc = { [ITEM] = "INVTYPE_TRINKET", [PLAN] = "" }, items = { [ITEM] = NAME, [PLAN] = PLAN_NAME },
     recipe = { [PLAN] = 3 },
     roster = function()
@@ -1197,6 +1223,7 @@ local function evening(between)  -- between chapters the main window stays
   V.testing, V.fake = true, fake
   use(pretend)
   V.PaintStandings()
+  U.Try(V, "PaintMine")
   pretend.asked = date("%Y-%m-%d", now)  -- no "Start raid night?" of its own
   local function who(name) return V.Color(name) end
   U.Try(R(), "Pretend", { boss = "Pretend boss", group = 2, lines = { { label = "Tanks", text = who("Old Marrow") .. ", " .. who("Kettlebell") },

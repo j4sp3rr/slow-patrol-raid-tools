@@ -756,7 +756,7 @@ local function settle()
     status2:ClearAllPoints()
     status2:SetPoint("TOPLEFT", T.pad, -top - 2)
     status2:SetWidth(wide - 2 * T.pad)
-    if at == "import" and not boxText then top = top + 46 end  -- "Last brought in": its place is kept for all three lines
+    if at == "import" and not boxText then top = top + 60 end  -- "Last brought in": its place is kept for all four lines
     local under = z + T.high + 8 + (hubbed and 0 or 22)
     note:SetPoint("BOTTOMLEFT", T.pad, z + T.high + 6)
     -- the frame, and 8 inside it the text; the scroll bar is inside too. Above the buttons room for the line a Read may say
@@ -1108,15 +1108,17 @@ end
 
 -- copy: the text, selected. paste: empty, with a button to read it. names: it is the list's names
 function showBox(text, help, more, names)
-  if ns.practice and text then
+  local invented = ns.practice and text and text:find("^!SP1!")  -- practice codes, which are invented: real exports are never codes
+  if ns.practice and text and not invented then
     text, help, more = "Practice raid: nothing to paste.", "Stop practice to copy your real data", nil
-  elseif ns.staging and text then  -- the staging copy (tools/make_staging_copy.py): its data never goes to the website
+  elseif ns.staging and text and not invented then  -- the staging copy (tools/make_staging_copy.py): its data never goes to the website
     text, help, more = "Staging copy: nothing to paste.", "The website takes this from the real addon only", nil
   end
   body:Show()
   U.Unchoose()
   local import = at == "import" and not text
   if hubbed and not import then U.Try(Hub, "Box", text and "Copy" or "Paste") end
+  U.Able(readButton, nil)
   boxNames = names
   backButton:SetText((not hubbed and view ~= "raid" or at == "recruit") and "Back to the list" or "Back")
   if text then readButton:Hide() ns.Paste.line:Hide() else readButton:Show() ns.Paste.line:Show() end
@@ -1157,7 +1159,8 @@ end
 
 -- the page Import: the box itself, what to paste above it and when something last came
 function ns.Paste.page()
-  showBox(nil, "Copy for the addon on the website, then press Ctrl+V here: raid groups and boss notes, loot prices and points, gear checks and open places.")
+  showBox(nil, ns.Paste.Raider() and "Your wish list: on Your page of the website press Copy for the addon, then press Ctrl+V here."
+    or "Copy for the addon on the website, then press Ctrl+V here: raid groups and boss notes, loot prices and points, gear checks and open places, your wish list.")
 end
 
 local function copyNames()
@@ -1168,14 +1171,33 @@ local function copyNames()
 end
 
 local function readPaste()
-  if ns.practice then return say("Stop practice first: a paste goes into your real groups and points") end
+  if ns.practice then
+    local _, words = U.Try(ns, "PracticeImport", box:GetText(), true)
+    if not words then return say("Stop practice first: a paste goes into your real groups and points") end
+    if at == "import" then ns.Paste.page() else back() end
+    return say(words)
+  end
   if refusedInTour("the pasted text would be read") then return end
   if not ns.Paste.shown() then return end  -- before anything is read: a new list of raid leaders draws the page anew, box empty
   local pasted, lootRead = box:GetText(), nil
   local unsaid = ns.Paste.unsaid  -- what the line warned of and the reading below does not repeat
   local function tell(words) say(words .. (unsaid and ". Warning: " .. unsaid or "")) end
+  local inner, why
+  if ns.Code then inner, why = ns.Code.Open(pasted) end
+  if inner == false then return say(why) end
+  local coded = inner ~= nil
+  pasted = inner or pasted
+  local said, kept
+  if Vote then said, kept = U.Try(Vote, "PasteWish", pasted, coded) end
+  if said then
+    if kept then
+      back()
+      if hubbed then U.Try(Hub, "Open", "loot") end
+    end
+    return tell(said)
+  end
   if Vote then  -- takes the loot part out; an old text is left as it is
-    local read, rest = U.Try(Vote, "Paste", pasted)
+    local read, rest = U.Try(Vote, "Paste", pasted, coded)
     lootRead, pasted = read, rest or pasted
   end
   if lootRead and hubbed then U.Try(Hub, "Again") end  -- a new list of raid leaders: pages come and go at once
@@ -1810,6 +1832,7 @@ U.On(events, "OnEvent", function(_, event, first, ...)
   if ns.Outside and ns.Outside(event, first, ...) then return end
   if event == "GROUP_ROSTER_UPDATE" or event == "UNIT_CONNECTION" then
     U.Try(Master, "Seen")  -- since when somebody is offline: a vote waits two minutes for them
+    if event == "GROUP_ROSTER_UPDATE" then U.Try(ns.WishSync, "Roster") end
     if event == "UNIT_CONNECTION" then return end
   end
   if event == "PLAYER_REGEN_DISABLED" or event == "PLAYER_REGEN_ENABLED" or event == "PLAYER_ENTERING_WORLD" or event == "ZONE_CHANGED_NEW_AREA"
@@ -1900,7 +1923,7 @@ U.On(events, "OnEvent", function(_, event, first, ...)
     if Raid and event == "ENCOUNTER_END" then Raid.Event(event) end  -- a tank's request that waited out the fight
   elseif event == "GET_ITEM_INFO_RECEIVED" then
     itemLoaded()
-    U.Try(Vote, "Event", event)
+    U.Try(Vote, "Event", event, first, ...)
   elseif event == "LFG_LIST_SEARCH_RESULTS_RECEIVED" or event == "LFG_LIST_SEARCH_RESULT_UPDATED" then
     if event == "LFG_LIST_SEARCH_RESULTS_RECEIVED" then  -- ours, or a search made elsewhere: the game keeps one
       -- ours goes to the zone it was asked for; one made in the game's own finder to the zone that is picked now

@@ -1,3 +1,19 @@
+# 1.2.0
+
+**Wish lists**
+- Your list from the website: on Your page press Copy for the addon, then in the game `/sp`, Import, Ctrl+V. In a raid with an officer it comes by itself
+- At a vote the answer on your list has a white edge and the words "your list", and an item's tooltip says your choice. Nothing is pressed for you
+- Loot masters: a closed vote shows the column List, and ≠ marks an answer above that list
+- Officers: the tab Raid night says when the lists were read and for whom there is none
+- Import is there for everybody. A raider's takes only their own list
+- See your own list in the game: page Loot, **Show my list** (to read; you change it on the website)
+- New Tutorial steps show all of it
+
+**Fixes**
+- A score line that cannot be read in the Pug helper's answer no longer refuses the whole text
+
+Restart the game after updating: `/reload` alone does not bring in the new files.
+
 # 1.1.2
 
 **A calmer menu**

@@ -9,6 +9,7 @@ local V = {}  -- published as ns.LootVote at the end: a file that breaks half wa
 local RECORD, VOTE = "SPLOOT", "SPVOTE"
 V.RECORD, V.VOTE = RECORD, VOTE  -- the practice raid's partners speak them
 V.HAND = "SPHAND"           -- who holds which won item, on the raid channel (LootHand.lua)
+V.WISH = "SPWISH"           -- wish lists from addon to addon (WishSync.lua)
 V.NIGHT = "SPNIGHT"         -- the raid night between officers (LootNight.lua), on the guild channel
 local HELLO, ASK = 15, 500  -- seconds after login; entries in one question
 local POP = 440
@@ -438,14 +439,14 @@ local function pump()
 end
 
 local function send(item, key)
-  queue:push(item, key, item.prefix == RECORD)
+  queue:push(item, key, item.prefix == RECORD or item.low)
   if not pumping then pump() end
 end
 
-function V.Send(prefix, text, channel, target, key)
+function V.Send(prefix, text, channel, target, key, low)  -- low: behind everything else
   if V.fake then return V.fake.send(text, target) end
   if V.testing then V.missed = true return end  -- an answer to the others that waits until the test is over
-  if has(C_ChatInfo, "SendAddonMessage") then send({ prefix = prefix, text = text, channel = channel, target = target }, key) end
+  if has(C_ChatInfo, "SendAddonMessage") then send({ prefix = prefix, text = text, channel = channel, target = target, low = low, calm = low }, key) end
 end
 
 function V.Say(text, channel)
@@ -529,6 +530,7 @@ local function changed()
   if V.testing and not V.fake then return end  -- the windows show the test
   V.PaintStandings()
   V.PaintVotes()
+  U.Try(V, "PaintMine")
   U.Try(V.master, "Paint")
   U.Try(V.hub, "Paint")
 end
@@ -589,14 +591,21 @@ local function sum(lines)
   return h
 end
 
--- the loot part of the website's text -> settings, entries, lines not read
--- the website writes a price for every slot: a loot part without one line of them was not copied whole
-local function priced(loot) return ("\n" .. loot):find("\n%s*price;[^;\n]+;%d+") ~= nil end
+-- the website writes a price for every slot: a loot part without one line of them was not copied whole, and in a plain text
+-- (a code has its own check) neither was one with fewer prices than are saved here
+local function whole(loot, set, coded)
+  if not ("\n" .. loot):find("\n%s*price;[^;\n]+;%d+") then return false end
+  local new, old = 0, 0
+  for _ in pairs(set.slots or {}) do new = new + 1 end
+  for _ in pairs(db.settings and db.settings.slots or {}) do old = old + 1 end
+  return coded or new >= old
+end
 
+-- the loot part of the website's text -> settings, entries, lines not read
 local function readText(loot)
   local made = tonumber(loot:match("^%s*SPL1;%d+;(%d+)")) or 0
   -- Loot.lua does not know these two: ep;<start>;<every>;<tick>;<boss> and night;<key>;<start>;<end>
-  local kept, own, ep, nights = {}, {}, nil, {}
+  local kept, own, ep, nights, wish = {}, {}, nil, {}, {}
   for line in (loot .. "\n"):gmatch("(.-)\n") do
     if WRAPPED[line:match("^base;(%l+);") or ""] then line = line:sub(6) end
     local kind = line:match("^(%l+);") or ""
@@ -622,7 +631,9 @@ local function readText(loot)
     elseif key and tonumber(to) > tonumber(from) then
       nights[#nights + 1] = { key = key, start = tonumber(from), stop = tonumber(to) }
     else
-      kept[#kept + 1] = line
+      local name, list
+      if ns.Wish then name, list = ns.Wish.Line(line) end
+      if name then wish[name] = list else kept[#kept + 1] = line end
     end
   end
   local set, entries, bad = L.ReadPaste(table.concat(kept, "\n"))
@@ -630,7 +641,7 @@ local function readText(loot)
   -- apart from the settings: an incoming copy replaces those, and these belong to the officer who pasted them
   local crafters, groups = set.crafters, set.rankgroup
   set.crafters, set.rankgroup = nil, nil
-  return set, entries, bad, crafters, groups
+  return set, entries, bad, crafters, groups, wish
 end
 
 local function sendSettings(text, channel, target, key)
@@ -898,36 +909,45 @@ function V.Barred(vote)
   return (vote.out or vote.k and not vote.let and c and c.code == "off") and true or false
 end
 
+-- what this player's list says about the item of a vote; "" without a list, and for a recipe
+function V.Wished(vote)
+  local list = U.Try(V, "MyWish")
+  if not list or vote.tiers[1].key == "need" then return "" end
+  local letter = list.items[vote.item]
+  return " \194\183 " .. (letter and "your list: " .. V.WishWord(letter, vote.tiers) or "not on your list")
+end
+
 -- where this player stands with a vote: words, colour; true: no room for the slot before them
 local function standing(vote)
   local c, t = vote.check or {}, vote.mine and L.Tier(vote.tiers, vote.mine)
   local mine = myRow(vote)
   local roll = mine and mine.roll and " \194\183 you rolled " .. mine.roll or ""
-  if vote.reply == "no" then return "not added", T.amber end
+  local wish = U.Try(V, "Wished", vote) or ""
+  if vote.reply == "no" then return "not added" .. wish, T.amber end
   if vote.added then
     local a = L.Tier(vote.tiers, vote.added)
-    return "the loot master added you: " .. (a and a.label or vote.added) .. roll, T.green
+    return "the loot master added you: " .. (a and a.label or vote.added) .. roll .. wish, T.green
   end
   if V.Barred(vote) then
     if vote.asked and not vote.winner then
-      return vote.closed and "your request is still open" or "asked the loot master: stays open until the item is given out", T.amber, not vote.closed
+      return (vote.closed and "your request is still open" or "asked the loot master: stays open until the item is given out") .. wish, T.amber, not vote.closed
     end
     local reason = OUT[vote.out or "class"](c)
-    if not (vote.out or vote.mine) then return reason .. ": you have not answered yet", T.amber, true end  -- /sp autopass off: nothing was passed
-    return "passed for you: " .. reason, T.amber
+    if not (vote.out or vote.mine) then return reason .. ": you have not answered yet" .. wish, T.amber, true end  -- /sp autopass off: nothing was passed
+    return "passed for you: " .. reason .. wish, T.amber
   end
-  if vote.auto and vote.mine == "pass" then return "passed for you: you cannot use this", T.amber end
+  if vote.auto and vote.mine == "pass" then return "passed for you: you cannot use this" .. wish, T.amber end
   local words, hex = "you have not answered yet", T.amber
   if vote.mine then words, hex = "your answer: " .. (t and t.label or "Pass") .. roll, T.label end
   if not vote.closed then  -- what this player's own game says, last: it is the first to be cut
     if vote.tiers[1].key == "need" then
       local own = vote.k and not c.never and (c.code == "can" and "you can learn it" or c.code == "unknown" and (c.prof or "profession") .. " not checked")
-      if own then return (vote.mine and words or "not answered yet") .. " \194\183 " .. own, hex, true end
+      if own then return (vote.mine and words or "not answered yet") .. wish .. " \194\183 " .. own, hex, true end
     elseif V.Marked(vote.item) then
-      return (vote.mine and words or "not answered yet") .. " \194\183 marked unusable by the game", hex, true
+      return (vote.mine and words or "not answered yet") .. wish .. " \194\183 marked unusable by the game", hex, true
     end
   end
-  return words, hex
+  return words .. wish, hex
 end
 
 local function mayShut(vote)
@@ -1009,6 +1029,10 @@ local function paintCard(w)
   local vote = w.vote
   for _, f in ipairs(w.parts) do f:Hide() end
   for _, b in ipairs(w.tiers) do b:Hide() end
+  for _, b in ipairs(w.tiers) do
+    for _, edge in ipairs(b.ring) do edge:Hide() end
+  end
+  w.yours:Hide()
   if not vote then
     w.gone:SetText(w.words or "")
     w.gone:Show()
@@ -1029,9 +1053,13 @@ local function paintCard(w)
   w.item:SetText(fit(V.ItemName(vote.item), POP - x - T.pad - corner - TIMEW - T.gap, T.body))
   local recipe, c = vote.tiers[1].key == "need", vote.check or {}
   local words, hex, long = standing(vote)
+  local list = U.Try(V, "MyWish")
+  local off = list and 16 or 0
+  w.track:SetPoint("TOPLEFT", 0, -96 - off)
+  w.fill:SetPoint("TOPLEFT", 0, -96 - off)
   local slot = L.SlotOf(V.EquipLoc(vote.item))
   local kind = recipe and "Recipe" .. (c.prof and c.need and " \194\183 " .. c.prof .. " " .. c.need or "") or slot and L.SLOT_WORDS[slot] or ""
-  if long then kind = "" end
+  if long or list and U.Width(kind .. " \194\183 " .. words, T.small) > room then kind = "" end
   kind = kind ~= "" and kind .. " \194\183 " or ""
   w.slot:SetText(kind)
   local at = x + (kind ~= "" and U.Width(kind, T.small) or 0)
@@ -1076,7 +1104,14 @@ local function paintCard(w)
       b.cost:SetText(pass and "" or myCost(vote, tier) .. " GP")
       b:SetSize(wide, 40)
       b:ClearAllPoints()
-      b:SetPoint("TOPLEFT", bx, -44)
+      b:SetPoint("TOPLEFT", bx, -44 - off)
+      if list and not recipe and tier and list.items[vote.item] and tier.key == ns.Wish.KEYS[list.items[vote.item]] then
+        for _, edge in ipairs(b.ring) do edge:Show() end
+        w.yours:ClearAllPoints()
+        w.yours:SetPoint("TOPLEFT", bx, -45)
+        w.yours:SetSize(wide, 14)
+        w.yours:Show()
+      end
       bx = bx + wide + gap
       U.Able(b, vote.closed and "The vote is closed" or V.Locked() and V.LOCK or nil, vote.mine == b.key)
       b:Show()
@@ -1085,10 +1120,19 @@ local function paintCard(w)
   if asking then
     w.ask:SetSize(wide, 40)
     w.ask:ClearAllPoints()
-    w.ask:SetPoint("TOPLEFT", bx, -44)
+    w.ask:SetPoint("TOPLEFT", bx, -44 - off)
     U.Able(w.ask, vote.asked and "Asked already" or V.Locked() and V.LOCK or nil)
     w.ask:Show()
   end
+end
+
+-- "C": what this character's own list says for the item, to the loot master just before the first answer (again only for another list)
+function V.SendChoice(vote)
+  if vote.from == V.Me() or vote.tiers[1].key == "need" then return end
+  local list = V.MyWish()
+  if not list or vote.cAt == list.at then return end
+  vote.cAt = list.at
+  V.Send(V.WISH, ("C %s %d %s"):format(vote.id, list.at, list.items[vote.item] or "x"), "WHISPER", vote.sender)
 end
 
 function V.Answer(vote, tier)
@@ -1097,6 +1141,7 @@ function V.Answer(vote, tier)
   if vote.from == V.Me() then
     U.Try(V.master, "Answered", vote.id, vote.from, tier)
   else
+    U.Try(V, "SendChoice", vote)
     V.Send(VOTE, "A " .. vote.id .. " " .. tier, "WHISPER", vote.sender)
   end
   V.PaintVotes()
@@ -1153,8 +1198,21 @@ local function card(i)
     b.label:SetPoint("CENTER", 0, 8)
     b.cost = U.Text(b, T.small, T.why)
     b.cost:SetPoint("CENTER", 0, -10)
+    -- white, never mint: mint is "chosen". Round the button of the list's choice
+    b.ring = {}
+    for i, side in ipairs({ { "TOPLEFT", "TOPRIGHT" }, { "BOTTOMLEFT", "BOTTOMRIGHT" }, { "TOPLEFT", "BOTTOMLEFT" }, { "TOPRIGHT", "BOTTOMRIGHT" } }) do
+      local edge = U.Solid(b, T.white, "OVERLAY")
+      edge:SetPoint(side[1])
+      edge:SetPoint(side[2])
+      if i > 2 then edge:SetWidth(2) else edge:SetHeight(2) end
+      edge:Hide()
+      b.ring[i] = edge
+    end
     w.tiers[k] = b
   end
+  w.yours = U.Text(w, T.small, T.head)
+  w.yours:SetJustifyH("CENTER")
+  w.yours:SetText("your list")
   w.ask = U.Button(w, "This is incorrect", function() if ready(w) then V.Ask(w.vote) end end)
   w.ask.label:ClearAllPoints()
   w.ask.label:SetPoint("CENTER", 0, 8)
@@ -1231,7 +1289,12 @@ end
 
 function render()
   if count == 0 then return closeVotes() end
-  for i = 1, count do paintCard(pops[i]) end
+  local high_ = CARD + (U.Try(V, "MyWish") and 16 or 0)
+  for i = 1, count do
+    pops[i]:SetSize(POP, high_)
+    pops[i]:SetPoint("TOPLEFT", 0, -(i - 1) * high_)
+    paintCard(pops[i])
+  end
   local open, unanswered = 0, 0
   for i = 1, count do
     local v = pops[i].vote
@@ -1251,9 +1314,9 @@ function render()
   vw.foot:SetText(V.Locked() and "! Boss fight: votes are paused and go on after it." or "\195\151 hides this window. /sp vote brings it back.")
   U.Ink(vw.foot, V.Locked() and T.amber or T.label)
   local top = vw:GetTop()
-  local most = math.max(1, math.min(MOST, top and math.floor((top - HEAD - FOOT) / CARD) or MOST))
-  local high = CARD * math.min(count, most)
-  vw.list:SetSize(POP, CARD * count)
+  local most = math.max(1, math.min(MOST, top and math.floor((top - HEAD - FOOT) / high_) or MOST))
+  local high = high_ * math.min(count, most)
+  vw.list:SetSize(POP, high_ * count)
   vw.scroll:SetSize(POP, high)
   topLeft()
   vw:SetSize(POP + (count > most and BAR or 0), HEAD + high + FOOT)
@@ -1462,16 +1525,24 @@ function V.Option(key, value)
 end
 
 -- "GP: 100 BiS, 50 Major, ..." on the tooltip of an epic with a price; a hunter sees the hunter's price
-function V.PriceLine(tooltip, data)
-  if not db or tooltip ~= GameTooltip and tooltip ~= ItemRefTooltip or tooltip:IsForbidden() or not V.InGuild() then return end
-  local id = main.plain(data) and main.plain(data.id)
-  if type(id) ~= "number" or not has(C_Item, "GetItemInfo") or (main.plain((select(3, C_Item.GetItemInfo(id)))) or 0) < 4 then return end
+local function priceLine(tooltip, id)
+  if not V.InGuild() or not has(C_Item, "GetItemInfo") or (main.plain((select(3, C_Item.GetItemInfo(id)))) or 0) < 4 then return end
   local set = V.Settings()
   local price = L.Price(set, id, V.EquipLoc(id), main.plain(select(2, UnitClass("player"))))
   if not price then return end
   local words = {}
   for i, t in ipairs(set.tiers) do words[i] = L.Cost(price, t.pct) .. " " .. t.label end
   tooltip:AddLine("GP: " .. table.concat(words, ", "), 1, 0.82, 0)
+end
+
+function V.PriceLine(tooltip, data)
+  if not db or tooltip ~= GameTooltip and tooltip ~= ItemRefTooltip or tooltip:IsForbidden() then return end
+  local id = main.plain(data) and main.plain(data.id)
+  if type(id) ~= "number" then return end
+  priceLine(tooltip, id)
+  local list = U.Try(V, "MyWish")
+  local word = list and list.items[id] and U.Try(V, "WishWord", list.items[id], V.Settings().tiers)
+  if word then tooltip:AddLine("Your list: " .. word, 1, 1, 1) end
 end
 
 -- ---------------------------------------------------------------- who has the addon
@@ -1514,7 +1585,7 @@ end
 
 -- who has the addon: any message of ours says so, and who was asked once and said nothing has not. Raid chat says only what they need
 local talks, asked = {}, {}
-local OURS = { SlowPatrol = true, [RECORD] = true, [VOTE] = true, [V.HAND] = true, [V.NIGHT] = true }
+local OURS = { SlowPatrol = true, [RECORD] = true, [VOTE] = true, [V.HAND] = true, [V.NIGHT] = true, [V.WISH] = true }
 function V.Heard(prefix, sender)
   prefix, sender = main.plain(prefix), main.plain(sender)
   if not OURS[prefix] or type(sender) ~= "string" or talks[sender] then return end
@@ -1574,6 +1645,7 @@ function V.Opened(vote, from, sender)
   end
   vote.from, vote.sender, vote.ends, vote.till = from, sender, GetTime() + vote.secs, V.Now() + vote.secs
   vote.check = vote.check or U.Try(V, "Judge", vote.item)  -- made once, when the vote opens
+  if old then old.cAt = nil end  -- the loot master may have lost it too
   if old and old.mine then V.Answer(old, old.mine) end
   if old and old.asked and waits(old) then tell(old, "Q " .. old.id, "Asked") end
   show(vote)
@@ -1590,7 +1662,10 @@ function V.Apply(vote)
   if L.LEFT[code] then
     vote.out, vote.auto, vote.mine = code, true, "pass"
     if vote.from == V.Me() then U.Try(V.master, "Answered", vote.id, vote.from, "pass")
-    else V.Send(VOTE, "A " .. vote.id .. " pass", "WHISPER", vote.sender) end
+    else
+      U.Try(V, "SendChoice", vote)
+      V.Send(VOTE, "A " .. vote.id .. " pass", "WHISPER", vote.sender)
+    end
   end
   if vote.tiers[1].key == "need" or code == "off" or L.LEFT[code] then
     tell(vote, ("S %s %s %s"):format(vote.id, code or "unknown", tostring(c.have or "-")), "Checked", code or "unknown", c.have)
@@ -1829,9 +1904,15 @@ function V.Message(prefix, text, channel, sender)
     elseif prefix == V.HAND then
       U.Try(V.hand, "Message", text, channel, sender)
       U.Try(V, "PaintVotes")  -- "<name> has it" on the winner's pop-up comes after the win
-    elseif prefix == V.NIGHT then U.Try(V.night, "Message", text, channel, sender) end
+    elseif prefix == V.NIGHT then U.Try(V.night, "Message", text, channel, sender)
+    elseif prefix == V.WISH then
+      local at, letter, id
+      id, at, letter = text:match("^C (%S+) (%d+) ([bmnox])$")
+      if not id then U.Try(ns.WishSync, "Message", text, channel, sender)
+      elseif channel == "WHISPER" then U.Try(V.master, "Choice", id, V.Resolve(sender, V.Group()), tonumber(at), letter) end
+    end
   end
-  if prefix ~= RECORD and prefix ~= VOTE and prefix ~= V.NIGHT and prefix ~= V.HAND then return end
+  if prefix ~= RECORD and prefix ~= VOTE and prefix ~= V.NIGHT and prefix ~= V.HAND and prefix ~= V.WISH then return end
   if V.testing then V.test.Real(read) else read() end
 end
 
@@ -1945,9 +2026,277 @@ end
 
 -- ---------------------------------------------------------------- the website's text
 
+-- a saved list that is not whole counts as none: a broken one never stops a vote
+local function sound(list)
+  return type(list) == "table" and type(list.at) == "number" and type(list.items) == "table" and list or nil
+end
+V.Sound = sound
+
+-- this player's own lists by character; a saved value that is none is replaced
+local function ownLists()
+  if type(SlowPatrolDB.wish) ~= "table" then SlowPatrolDB.wish = {} end
+  return SlowPatrolDB.wish
+end
+
+-- An officer keeps the whole set of the newest text, a raider only their own line. SlowPatrolDB.wish holds own characters only
+local function keepWishes(wish, made)
+  local me = V.Me()
+  if V.Officer(me) then
+    local kept = V.Lists()  -- a damaged saved set counts as none, so the next text repairs it
+    if not kept or made >= kept.v then
+      local newer = not kept or made > kept.v
+      db.wish = { v = made, lists = wish }
+      if newer then U.Try(ns.WishSync, "NewSet") end
+    end
+    return
+  end
+  local mine, old = wish[me], type(SlowPatrolDB.wish) == "table" and sound(SlowPatrolDB.wish[me])
+  if mine and not (old and old.at > mine.at) then
+    ownLists()[me] = { at = mine.at, items = mine.items, from = "paste" }
+  end
+end
+
+-- this character's list, the newer of the one pasted and the one in an officer's set; nil: none.
+-- The tour and practice have only the pretend set, never your own pasted list
+function V.MyWish()
+  if not (db and ns.Wish) then return nil end
+  local me = V.Me()
+  local own = not V.testing and type(SlowPatrolDB.wish) == "table" and sound(SlowPatrolDB.wish[me])
+  local set = V.Lists()
+  local a, b = own or nil, set and sound(set.lists[me])
+  if a and b then return a.at >= b.at and a or b end
+  return a or b
+end
+
+-- the lists an officer holds (in the tour and practice: the pretend ones); nil: none
+function V.Lists()
+  local set = ns.Wish and db and db.wish
+  return type(set) == "table" and type(set.v) == "number" and type(set.lists) == "table" and set or nil
+end
+
+-- one raider's list: the loot master's column takes it from here
+function V.ListOf(name)
+  local set = V.Lists()
+  return set and sound(set.lists[name])
+end
+
+-- "Copy for the addon" of Your page -> what to say, and true when it was kept; nil: the text is something else
+function V.JudgeWish(text, coded)  -- coded: it came as a code, the only way a list is taken
+  if not (ns.Wish and db) then return nil end
+  local name, list = ns.Wish.Paste(text)
+  if name == nil then return nil end
+  if not name then return false, "That is not a wish list." end
+  if not coded then return false, "A wish list is taken only as the code: Copy for the addon on the website." end
+  if name ~= V.Me() then return false, "This code is for " .. name .. ". Log in on that character." end
+  return name, list
+end
+
+function V.PasteWish(text, coded)  -- -> what to say, and true when it was kept; nil: the text is something else
+  local name, list = V.JudgeWish(text, coded)
+  if name == nil then return nil end
+  if not name then return list end
+  if V.testing then V.test.Stop() end
+  ownLists()[name] = { at = list.at, items = list.items, from = "paste" }
+  U.Try(V, "AskMine")
+  changed()
+  local n = ns.Wish.Count(list)
+  return "Wish list read: " .. n .. (n == 1 and " item" or " items"), true
+end
+
+-- the word of a list's letter, in the tiers of a vote or of the settings
+function V.WishWord(letter, tiers)
+  local key = ns.Wish.KEYS[letter]
+  local t = L.Tier(tiers, key) or L.Tier(L.TIERS, key)
+  return t.label
+end
+
+-- ---------------------------------------------------------------- your list, to read
+
+do  -- nothing is changed here, and it is only ever your own list
+  local WIDE, TALL, ROW, TOP, WAIT = 360, 440, 20, 76, 3
+  local GROUPS = { "b", "m", "n", "o" }
+  local win
+  V.failed = {}  -- items the game answered with no name, until the window is opened anew
+
+  -- the name in its quality colour; while the game has none: "Loading...", or "Item 123" for an item it does not know
+  -- an item the game does not know is not asked for: the answer would paint again, for ever. -> words, name to sort by
+  local function label(id)
+    if not (V.fake and V.fake.items[id]) and has(C_Item, "GetItemInfoInstant") and not C_Item.GetItemInfoInstant(id) then
+      return "Item " .. id, "item " .. id
+    end
+    -- the game has said it has no name: even reading it would ask again, and that answer would paint again
+    if V.failed[id] then return "Item " .. id, "item " .. id end
+    local name = V.ItemName(id)
+    if name == "item " .. id then return "Loading...", name end
+    local quality = not V.fake and has(C_Item, "GetItemInfo") and main.plain((select(3, C_Item.GetItemInfo(id))))
+    local c = quality and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[quality]
+    return c and c.hex .. name .. "|r" or name, name
+  end
+
+  local function row(i)
+    local r = win.rows[i]
+    if r then return r end
+    r = CreateFrame("Frame", nil, win.list)
+    r:SetHeight(ROW)
+    r:SetPoint("TOPLEFT", 0, -(i - 1) * ROW)
+    r.icon = r:CreateTexture(nil, "ARTWORK")
+    r.icon:SetSize(16, 16)
+    r.icon:SetPoint("LEFT")
+    r.words = U.Text(r, T.body, T.white)
+    r:EnableMouse(true)
+    U.On(r, "OnEnter", function(self)
+      if not self.id then return end
+      GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+      if V.fake then GameTooltip:SetText(V.ItemName(self.id)) else GameTooltip:SetHyperlink("item:" .. self.id) end
+      GameTooltip:Show()
+    end)
+    U.On(r, "OnLeave", function() GameTooltip:Hide() end)
+    win.rows[i] = r
+    return r
+  end
+
+  local function lay(wide)
+    local room = wide - 2 * T.pad - 22
+    win.list:SetWidth(room)
+    win.who:SetWidth(wide - 2 * T.pad)
+    win.when:SetWidth(wide - 2 * T.pad)
+    win.loading:SetWidth(wide - 2 * T.pad)
+    win.foot:SetWidth(wide - 2 * T.pad - 30)
+    for _, r in ipairs(win.rows) do
+      r:SetWidth(room)
+      r.words:SetWidth(room - (r.id and 22 or 0))
+    end
+  end
+
+  -- the game's names of your own list, asked for before the window is wanted
+  function V.AskMine()
+    local list = V.MyWish()
+    for id in pairs(list and list.items or {}) do label(id) end
+  end
+
+  local function set(r, words, loading)
+    if r.shown == words then return end
+    r.shown = words
+    r.words:SetText(words)
+    U.Ink(r.words, loading and T.why or r.id and T.white or T.head)
+  end
+
+  -- The rows are drawn once for a list, when the names are in or after WAIT: a name that comes later fills its own row and no row moves
+  function V.PaintMine()
+    if not (win and win:IsShown()) then return end
+    local list = V.MyWish()
+    if not list then return win:Hide() end
+    V.Title(win, "Your wish list")
+    local ids, key, missing = {}, { list.at }, false
+    for id, letter in pairs(list.items) do
+      ids[#ids + 1] = id
+      key[#key + 1] = id .. letter
+    end
+    table.sort(key, function(a, b) return tostring(a) < tostring(b) end)
+    key = table.concat(key, " ")
+    local names = {}
+    for _, id in ipairs(ids) do
+      local words, name = label(id)
+      names[id] = { words = words, name = name, loading = words == "Loading..." }
+      missing = missing or names[id].loading
+    end
+    local same = win.drawn == key
+    local waiting = not same and missing and not win.late
+    if waiting and not win.wait then
+      local token = {}
+      win.wait = token
+      C_Timer.After(WAIT, function()
+        if win.wait == token then win.late = true U.Try(V, "PaintMine") end
+      end)
+    end
+    if waiting and win.drawn then return end  -- a newer list: the one on screen stays until the new one is complete
+    win.who:SetText(V.Color(V.Me()) .. " \194\183 " .. #ids .. (#ids == 1 and " item" or " items"))
+    win.when:SetText("Last changed on the website: " .. ns.Wish.When(list.at))
+    if waiting then win.loading:Show() return lay(win:GetWidth()) end
+    win.loading:Hide()
+    if same then
+      win.wait, win.late = nil, nil
+      for _, r in ipairs(win.rows) do
+        if r.id and names[r.id] then set(r, names[r.id].words, names[r.id].loading) end
+      end
+      return
+    end
+    win.drawn, win.wait, win.late = key, nil, nil
+    local n = 0
+    local function put(words, id, loading)
+      n = n + 1
+      local r = row(n)
+      r.id, r.shown = id, nil
+      r.words:ClearAllPoints()
+      r.words:SetPoint("LEFT", id and 22 or 0, 0)
+      set(r, words, loading)
+      if id then r.icon:SetTexture(V.Icon(id)) r.icon:Show() else r.icon:Hide() end
+      r:Show()
+    end
+    for _, letter in ipairs(GROUPS) do
+      local group = {}
+      for _, id in ipairs(ids) do
+        if list.items[id] == letter then group[#group + 1] = id end
+      end
+      if #group > 0 then
+        table.sort(group, function(a, b)  -- by name; what has none yet at the end
+          local x, y = names[a], names[b]
+          if x.loading ~= y.loading then return y.loading end
+          if not x.loading and x.name ~= y.name then return x.name < y.name end
+          return a < b
+        end)
+        put(V.WishWord(letter, V.Settings().tiers) .. " (" .. #group .. ")")
+        for _, id in ipairs(group) do put(names[id].words, id, names[id].loading) end
+      end
+    end
+    for i = n + 1, #win.rows do
+      win.rows[i].id = nil
+      win.rows[i]:Hide()
+    end
+    win.list:SetHeight(math.max(1, n) * ROW)
+    lay(win:GetWidth())
+  end
+
+  function V.ShowMine()
+    if not V.MyWish() then return end
+    if not win then
+      win = V.Window("SlowPatrolMyList", "wishWindow", "DIALOG", 420, -120)
+      win:SetSize(WIDE, TALL)
+      win.who = U.Text(win, T.body, T.white)
+      win.who:SetPoint("TOPLEFT", T.pad, -36)
+      win.when = U.Text(win, T.small, T.why)
+      win.when:SetPoint("TOPLEFT", T.pad, -54)
+      local scroll = U.Scroll(win)
+      scroll:SetPoint("TOPLEFT", T.pad, -TOP)
+      scroll:SetPoint("BOTTOMRIGHT", -34, 36)
+      win.list, win.rows = CreateFrame("Frame", nil, scroll), {}
+      win.list:SetSize(WIDE - 2 * T.pad - 22, ROW)
+      scroll:SetScrollChild(win.list)
+      win.loading = U.Text(win, T.body, T.why)
+      win.loading:SetPoint("TOPLEFT", T.pad, -TOP)
+      win.loading:SetText("Loading your list...")
+      win.foot = U.Text(win, T.small, T.why)
+      win.foot:SetPoint("BOTTOMLEFT", T.pad, 14)
+      win.foot:SetText("Change it on Your page of the website.")
+      U.Grip(win, { first = { WIDE, TALL }, least = { WIDE, 272 }, still = true, follow = lay,
+        apply = function(wide, high)
+          win:SetSize(wide, high)
+          lay(wide)
+        end })
+    end
+    if not win:IsShown() then  -- opened anew: sorted anew
+      win.drawn, win.wait, win.late = nil, nil, nil
+      V.failed = {}
+      for _, r in ipairs(win.rows) do r:Hide() r.id = nil end
+    end
+    win:Show()
+    V.PaintMine()
+  end
+end
+
 -- what V.Paste would do with a text, without doing it: nothing is saved, sent or stopped.
 -- -> nil and the text when it holds no loot part, else what it is, and the rest of the text
-function V.Preview(text)
+function V.Preview(text, coded)
   local loot, rest = L.Cut(text)
   if not loot or not db then return nil, text end
   if not V.InGuild() then return { noguild = true }, rest end
@@ -1963,17 +2312,18 @@ function V.Preview(text)
     local me = V.Me()
     lead = (after.leads[me] or after.leads[L.Person(after.alts or {}, me)]) and true or false
   end
-  return { older = older, bad = bad, lead = lead, empty = not priced(loot) }, rest
+  return { older = older, bad = bad, lead = lead, empty = not whole(loot, set, coded) }, rest
 end
 
 -- takes the loot part out of a paste. -> what was read (nil when it held none), and the rest of the text
-function V.Paste(text)
+function V.Paste(text, coded)
   local loot, rest = L.Cut(text)
   if not loot or not db or ns.Text.Whole and not ns.Text.Whole(text) then return nil, text end
   if not V.InGuild() then return "Loot not read: this character is not in a guild", rest end
-  if not priced(loot) then return nil, rest end  -- cut off or damaged: it replaces nothing and nobody is offered it
+  local set, entries, bad, crafters, groups, wish = readText(loot)
+  if not whole(loot, set, coded) then return nil, rest end  -- cut off or damaged: it replaces nothing and nobody is offered it
   if V.testing then V.test.Stop() end
-  local set, entries, bad, crafters, groups = readText(loot)
+  if next(wish) then keepWishes(wish, set.v) end
   local older, news = set.v < version(), nil
   if older then
     news = keepLeads(db.settings, set) or nil
@@ -2024,7 +2374,9 @@ local function siteData()
   if not (mine and mine.rank) then return end
   local data = site
   site = nil
-  if data.mark ~= db.mark then
+  -- also once more when it carries wish lists and none is kept: an update from a version that did not read them
+  local lists = ns.Wish and not db.wish and V.Officer(V.Me()) and data.text:find("\nwish;")
+  if data.mark ~= db.mark or lists then
     if not U.Try(V, "Paste", data.text) then return end  -- nil: nothing was read, so it is tried at the next login
     db.mark = data.mark
   end
@@ -2063,6 +2415,7 @@ local function again()
   V.Reopen()
   for _, vote in ipairs(V.votes) do
     if not vote.closed or waits(vote) then
+      vote.cAt = nil
       if vote.mine then V.Answer(vote, vote.mine) end  -- it may not have been sent any more
       U.Try(V, "Apply", vote)
     end
@@ -2095,6 +2448,7 @@ function V.Loaded(shared)
     db.settings.v = s.v
   end
   V.Use(db)
+  U.Try(V, "AskMine")  -- early, so that the window is complete when it opens
   U.Try(ns.Raid, "Paint")  -- the list of raid leaders is here: a Boss bar left open by who is none closes
   if running then C_Timer.After(3, again) end
   if has(C_ChatInfo, "RegisterAddonMessagePrefix") then
@@ -2102,6 +2456,7 @@ function V.Loaded(shared)
     C_ChatInfo.RegisterAddonMessagePrefix(VOTE)
     C_ChatInfo.RegisterAddonMessagePrefix(V.NIGHT)
     C_ChatInfo.RegisterAddonMessagePrefix(V.HAND)
+    C_ChatInfo.RegisterAddonMessagePrefix(V.WISH)
   end
   local function hello(tries)
     if not V.InGuild() then return end
@@ -2120,6 +2475,7 @@ function V.Loaded(shared)
   U.Try(V.pug, "Loaded", main, db)
   U.Try(V.hand, "Loaded", main, db)
   U.Try(V.pick, "Loaded", main, db)
+  U.Try(ns.WishSync, "Roster")  -- a /reload inside a raid
   if TooltipDataProcessor and Enum and Enum.TooltipDataType and Enum.TooltipDataType.Item then
     pcall(TooltipDataProcessor.AddTooltipPostCall, Enum.TooltipDataType.Item, function(tooltip, data) U.Try(V, "PriceLine", tooltip, data) end)
   end
@@ -2134,10 +2490,11 @@ local function known()
     U.Try(V, "AutoPass", vote)
   end
   V.PaintVotes()
+  U.Try(V, "PaintMine")
   U.Try(V.master, "Paint")
 end
 
-function V.Event(event)
+function V.Event(event, id, ok)
   if event == "GUILD_ROSTER_UPDATE" then
     members, partial = nil, nil
     if db then  -- the guild may be named only now: the pages follow
@@ -2145,6 +2502,7 @@ function V.Event(event)
       U.Try(V.hub, "Again")
     end
   elseif event == "GET_ITEM_INFO_RECEIVED" and db then  -- dozens come at once: the first now, one repaint for all the others
+    if id and V.failed then V.failed[id] = ok == false or nil end
     if loading then loading = 2 return end
     loading = 1
     known()

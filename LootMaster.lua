@@ -711,6 +711,40 @@ function M.Answered(id, from, tier, sender, how)
   M.Paint()
 end
 
+-- the planned start of tonight's raid (it counts until 05:00 like the site), else when this addon's night began
+local function freeze()
+  local now, at = V.Now(), nil
+  for _, p in ipairs(V.Settings().nights) do
+    if p.start <= now and now < p.stop + 6 * 3600 and (not at or p.start > at) then at = p.start end
+  end
+  return at or V.night and V.night.Start and V.night.Start()
+end
+
+-- "C": a raider's own choice for the item of a vote, from their own list. Kept with the vote only
+function M.Choice(id, from, at, letter)
+  local v, guild = find(id), V.Guild()
+  if not (v and v.open and not v.settled and from and V.Group()[from] and guild and guild[from]) then return end
+  local f = freeze()
+  if at > V.Now() + 300 or f and at >= f then return end
+  v.wish = v.wish or {}
+  if v.wish[from] and v.wish[from].at > at then return end
+  v.wish[from] = { at = at, letter = letter }
+  M.Paint()
+end
+
+-- -> the list a line's cell goes by, and whether that is the raider's own newer choice
+function M.CellList(v, name)
+  local list, c = V.ListOf(name), v.wish and v.wish[name]
+  if name == V.Me() then  -- your own list is read directly, and it freezes with the raid like everybody's
+    local mine, f = V.MyWish(), freeze()
+    if mine and (not list or mine.at > list.at) and not (f and mine.at >= f) then return mine, true end
+  end
+  if c and (not list or c.at > list.at) then
+    return { at = c.at, items = { [v.item] = c.letter ~= "x" and c.letter or nil } }, true
+  end
+  return list
+end
+
 -- ---------------------------------------------------------------- left out by the filter, and asking to answer
 
 local function moved(v)
@@ -1157,8 +1191,10 @@ local function word(tiers, key)
     or key == "need" and "Recipe" or key == "ms_roll" and "main spec roll" or key == "os_roll" and "off spec roll" or key or ""
 end
 
-M.COLUMNS = { { "name", "Name", 0, 110 }, { "tier", "Answer", 114, 92 }, { "pr", "PR", 210, 40 }, { "ep", "EP", 254, 40 }, { "gp", "GP", 298, 40 },
-  { "roll", "Roll", 342, 36 } }
+-- key, heading, x, width; lx, lwide: where it stands when the column List (wish lists) is drawn too, which has no other place
+M.COLUMNS = { { "name", "Name", 0, 110, lx = 0, lwide = 94 }, { "tier", "Answer", 114, 92, lx = 98, lwide = 92 }, { "list", "List", lx = 192, lwide = 80 },
+  { "pr", "PR", 210, 40, lx = 272, lwide = 34 }, { "ep", "EP", 254, 40, lx = 306, lwide = 36 }, { "gp", "GP", 298, 40, lx = 342, lwide = 34 },
+  { "roll", "Roll", 342, 36, lx = 376, lwide = 32 } }
 
 -- the first open request of a vote, and how many wait
 local function request(v)
@@ -1178,12 +1214,15 @@ local LINE, LISTTOP, LISTH, ITEMTOP, ITEMH = 44, 102, 132, 234, 170
 local LISTW, TABLEW, ROWH = 490, 474, 26
 local HIGH = TALL  -- the height the player chose, at least TALL
 local NOTE = WIDE - 12 - 21  -- the line at the bottom: up to the grip's arrow
+local listed = false  -- the closed vote drawn now has the column List
 -- extra width: longer item names, the table's columns evenly; what stands at the right stays there
 local function columns(extra)
-  local k = extra / 5  -- every column but the answer
-  for i, c in ipairs(M.COLUMNS) do
-    local before = ({ 0, 1, 1, 2, 3, 4 })[i]
-    COL[c[1]] = { c[3] + before * k, c[4] + (c[1] ~= "tier" and k or 0) }
+  local k = extra / 5  -- every column but the answer and the list
+  local before = { name = 0, tier = 1, list = 1, pr = 1, ep = 2, gp = 3, roll = 4 }
+  for _, c in ipairs(M.COLUMNS) do
+    local x, wide = c[3], c[4]
+    if listed or not x then x, wide = c.lx, c.lwide end
+    COL[c[1]] = { x + before[c[1]] * k, wide + (c[1] ~= "tier" and c[1] ~= "list" and k or 0) }
   end
 end
 -- half of the extra height goes to the list of items, in whole lines and at most three more; the rest to the table of names
@@ -1624,12 +1663,13 @@ local function line(i)
   local r = { back = U.Solid(win.rows, T.current, "BACKGROUND"), head = U.Text(win.rows, T.small, T.label), cells = {} }
   for _, c in ipairs(M.COLUMNS) do
     if c[1] ~= "tier" then
-      local t = U.Text(win.rows, T.body, T.white)
-      if c[1] ~= "name" then t:SetJustifyH("RIGHT") end
+      local t = U.Text(win.rows, c[1] == "list" and T.small or T.body, c[1] == "list" and T.label or T.white)
+      if c[1] ~= "name" and c[1] ~= "list" then t:SetJustifyH("RIGHT") end
       t:SetSize(COL[c[1]][2], 17)
       r.cells[c[1]] = t
     end
   end
+  r.odd = U.Text(win.rows, T.small, T.white, false, true)  -- in the list's place: the answer stands higher than the list
   r.tier = U.Button(win.rows, "Off spec", function(self)
     local v, name = self.vote, self.target
     M.Choose(self, tierOptions(v.tiers, true), function(tier) M.SetTier(v, name, tier) end)
@@ -1653,7 +1693,7 @@ local function clear(r)
   r.back:Hide()
   r.head:Hide()
   for _, c in pairs(r.cells) do c:Hide() end
-  showAll({ r.tier, r.award, r.said, r.flag, r.let }, false)
+  showAll({ r.tier, r.award, r.said, r.flag, r.let, r.odd }, false)
 end
 
 local function set(t, words, x, y, wide)
@@ -1673,11 +1713,13 @@ end
 
 -- the lines of a closed vote; -> the height and how many lines want the item
 local function paintRows(v, rows, d)
+  local own = 0  -- cells that go by a raider's own newer choice
   local n, y, wanting, passed, left = 0, 0, 0, {}, {}
   local function new()
     n = n + 1
     local r = line(n)
     clear(r)
+    for key, t in pairs(r.cells) do t:SetSize(COL[key][2], 17) end
     return r
   end
   local function note(words, hex)
@@ -1731,6 +1773,19 @@ local function paintRows(v, rows, d)
       U.Able(r.tier, V.Locked() and V.LOCK or p.pug and "A pug only rolls" or nil)
       at(r.tier, COL.tier[1], y + 1)
       set(r.cells.roll, p.roll and tostring(p.roll), COL.roll[1], y + 5)
+      if listed then
+        local list, newer
+        if not p.pug then list, newer = U.Try(M, "CellList", v, p.name) end
+        if newer then own = own + 1 end
+        local letter, above = U.Try(ns.Wish, "Against", list, v.item, p.tier, v.tiers)
+        local words = not list and "no list" or letter and (U.Try(V, "WishWord", letter, v.tiers) or letter) or "not on list"
+        if above then
+          r.odd:SetSize(COL.list[2], 17)
+          set(r.odd, "\226\137\160 " .. words, COL.list[1], y + 6)
+        else
+          set(r.cells.list, words, COL.list[1], y + 6)
+        end
+      end
       r.award.vote, r.award.target, r.award.tier = v, p.name, p.tier
       r.award:SetSize(64, 24)
       U.Able(r.award, V.Locked() and V.LOCK or d.blocked and "Set a tier for " .. d.blocked .. " first" or nil, p.name == winner)
@@ -1779,7 +1834,7 @@ local function paintRows(v, rows, d)
     y = y + high
   end
   for i = n + 1, #lines do clear(lines[i]) end
-  return y, wanting, #passed
+  return y, wanting, #passed, own
 end
 
 -- this officer's own copy of a vote: the answer in the pop-up's place
@@ -1854,7 +1909,7 @@ local WHERE = { near = "%s is next to you.", far = "%s is far away.", offline = 
 local function paintItem(x, notes)
   local hide = { win.head, win.sentence, win.price.holder, win.secs.holder, win.priceL, win.gpL, win.secsL, win.sL, win.warning,
     win.field.holder, win.label, win.scroll2, win.footer, win.pickElse, win.ask, win.addIt, win.takeOff, win.decline, win.left_out, win.everybody,
-    win.voting.track, win.voting.fill, win.voting.time, win.voting.count }
+    win.voting.track, win.voting.fill, win.voting.time, win.voting.count, win.listFoot }
   showAll(hide, false)
   showAll(win.acts, false)
   showAll(win.heads, false)
@@ -1951,23 +2006,35 @@ local function paintItem(x, notes)
       paintActs(acts, top)
       top = top + 30
     end
+    local lists = U.Try(V, "Lists")
+    local drops = x.kind == "closed" and not v.recipe and ns.Wish ~= nil
+    listed = drops and (lists ~= nil or v.wish ~= nil or U.Try(V, "MyWish") ~= nil)
+    columns(WIDE - 520)
     if x.kind == "closed" then
       for i, c in ipairs(M.COLUMNS) do
         local h = win.heads[i]
         h:ClearAllPoints()
         h:SetPoint("TOPLEFT", T.pad + COL[c[1]][1], -top)
-        h:Show()
+        h:SetSize(COL[c[1]][2], 14)
+        show(h, c[1] ~= "list" or listed)
       end
       top = top + 16
     end
     local asked = paintRequest(v, ITEMTOP + ITEMH - 56)
-    local bottom = ITEMTOP + ITEMH - 28 - (asked and 30 or 0)
+    local bottom = ITEMTOP + ITEMH - 28 - (asked and 30 or 0) - 16  -- the room of the line about wish lists, always: the same for every vote, nothing moves
     win.scroll2:ClearAllPoints()
     win.scroll2:SetPoint("TOPLEFT", T.pad, -top)
     win.scroll2:SetSize(TABLEW, bottom - top)
     win.scroll2:Show()
-    local high, wanting, passed = paintRows(v, rows_, d)
+    local high, wanting, passed, own = paintRows(v, rows_, d)
     win.rows:SetSize(TABLEW, math.max(1, high))
+    local foot
+    if listed and (lists or v.wish) then
+      foot = U.Try(ns.Wish, "Foot", lists and lists.v, V.night and V.night.Start and V.night.Start() or V.Now(), own)
+    elseif drops and V.Officer(V.Me()) then
+      foot = "No wish lists here: start the helper, or use Import."
+    end
+    if foot then set(win.listFoot, fit(foot, NOTE, T.small), T.pad, bottom + 1, NOTE) end
     local more = wanting - math.floor((bottom - top) / ROWH)
     set(win.footer, join(more > 0 and more .. (more == 1 and " more wants it" or " more want it"), passed > 0 and passed .. " passed"),
       T.pad, ITEMTOP + ITEMH - 20)
@@ -2456,8 +2523,8 @@ local function build()
   win.heads = {}
   for i, c in ipairs(M.COLUMNS) do
     local t = U.Text(now, T.small, T.label)
-    t:SetSize(c[4], 14)
-    if c[1] ~= "name" and c[1] ~= "tier" then t:SetJustifyH("RIGHT") end
+    t:SetSize(COL[c[1]][2], 14)
+    if c[1] ~= "name" and c[1] ~= "tier" and c[1] ~= "list" then t:SetJustifyH("RIGHT") end
     t:SetText(c[2])
     win.heads[i] = t
   end
@@ -2467,6 +2534,8 @@ local function build()
   win.scroll2:SetScrollChild(win.rows)
   win.footer = U.Text(now, T.small, T.label)
   win.footer:SetSize(280, 15)
+  win.listFoot = U.Text(now, T.small, T.label)
+  win.listFoot:SetSize(NOTE, 15)
   win.takeOff = U.Button(now, "Take off", function(self) M.TakeOff(self.line) end)
   win.pickElse = U.Button(now, "Someone without a line", function(self)
     local x_ = byKey(win.listed or {}, chosen)
@@ -2641,6 +2710,12 @@ function M.Part(what, item)
     return
   end
   if tab ~= "now" then return end
+  if what == "wishcol" then  -- the head of the column List on a closed vote
+    for i, c in ipairs(M.COLUMNS) do
+      if c[1] == "list" and win.heads[i]:IsShown() then return { win.heads[i] }, win, true end
+    end
+    return
+  end
   if what == "list" then  -- what is written in it, not the empty room under it
     local out = {}
     for _, r in ipairs(lines) do

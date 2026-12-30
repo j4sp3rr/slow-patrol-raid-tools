@@ -15,7 +15,7 @@ local RECENT = 12 * 3600
 -- ---------------------------------------------------------------- what is handed in, turned into lines
 
 local PAGES = { { "tonight", "Overview" }, { "loot", "Loot" }, { "bosses", "Bosses", "lead" }, { "recruit", "Recruit", "lead" },
-  { "learn", "Tutorial" }, { "options", "Options" }, { "import", "Import", "import" } }
+  { "learn", "Tutorial" }, { "options", "Options" }, { "import", "Import" } }  -- Import is for everybody: a raider brings their own wish list there
 -- the parts of Options: a row on its page, no line of their own in the list of pages
 local PARTS = { { "general", "General" }, { "votes", "Votes" }, { "job", "Your assignments" }, { "loottonight", "Loot tonight", "officer" } }
 local PART = {}
@@ -27,9 +27,7 @@ local BAR = { { "votes", "Votes" }, { "won", "Your loot" }, { "me", "Your assign
 local function forRole(list, role)
   local out = {}
   for _, x in ipairs(list) do
-    -- import: who leads or collects, and who the website has no list of raid leaders for yet
-    if not x[3] or x[3] == "lead" and role.lead or x[3] == "officer" and role.officer
-      or x[3] == "import" and (role.lead or role.officer or not role.listed) then
+    if not x[3] or x[3] == "lead" and role.lead or x[3] == "officer" and role.officer then
       out[#out + 1] = { key = x[1], label = x[2] }
     end
   end
@@ -830,7 +828,8 @@ end
 
 local VOTES, ITEM, RES = 290, 44, 22
 local COLS = { { "Name", 0, 205 }, { "Answer", 211, 130 }, { "PR", 347, 42 }, { "Roll", 395, 36 }, { "", 437, 60 } }
-local ANS = HIGH - 100  -- follows the window's height; the list and the result; under them what is yours and the officer's buttons
+local LOW = 128  -- what is yours, your wish list and the officer's buttons
+local ANS = HIGH - LOW  -- follows the window's height; the list and the result; under them what is yours and the officer's buttons
 
 local function buildLoot()
   local f = frame()
@@ -854,7 +853,7 @@ local function buildLoot()
   f.resScroll, f.res = scroller(f, x, 68, room - 22, ANS - 68 - 40)
   f.rows = {}
   local low = CreateFrame("Frame", nil, f)
-  low:SetSize(content, 100)
+  low:SetSize(content, LOW)
   f.low = low
   f.winner = text(low, T.body, T.white, x, -36, room)
   f.why = text(low, T.small, T.why, x, -18, room)
@@ -865,6 +864,14 @@ local function buildLoot()
   f.yours[1]:SetText("Your loot")
   f.collect = { text(low, T.body, T.label, T.pad, 28, 90), text(low, T.body, T.white, T.pad + 100, 28, content - 2 * T.pad - 100) }
   f.collect[1]:SetText("Tonight")
+  if ns.Wish then
+    local button = U.Button(low, "Paste my list", function() H.Open("import") end)
+    button:SetPoint("TOPRIGHT", low, "TOPRIGHT", -T.pad, -50)
+    local mine = U.Button(low, "Show my list", function() try(V, "ShowMine") end)
+    mine:SetPoint("TOPRIGHT", button, "TOPLEFT", -T.gap, 0)
+    f.wish = { text(low, T.body, T.label, T.pad, 56, 90), text(low, T.body, T.white, T.pad + 100, 56, content - 3 * T.pad - 100 - button.need), button, mine }
+    f.wish[1]:SetText("Wish list")
+  end
   function f.stretch()
     f.scroll:SetHeight(ANS - 8)
     f.resScroll:SetHeight(ANS - 68 - 40)
@@ -881,12 +888,12 @@ end
 
 local function officerRow(f)
   if f.acts then return end
-  f.count = text(f.low, T.body, T.why, T.pad, 59, 250)
+  f.count = text(f.low, T.body, T.why, T.pad, 89, 250)
   f.acts = {}
   local x = -T.pad
   for i, b in ipairs({ { "Copy for the website", function() try(V, "Copy") end }, { "Open Loot", function() try(M, "Goto", "now") end } }) do
     local button = U.Button(f.low, b[1], b[2])
-    button:SetPoint("TOPRIGHT", f.low, "TOPRIGHT", x, -54)
+    button:SetPoint("TOPRIGHT", f.low, "TOPRIGHT", x, -84)
     x = x - button.need - T.gap
     f.acts[i] = button
   end
@@ -1007,6 +1014,13 @@ local function paintLoot(f)
   f.yours[2]:SetText(mine)
   f.collect[2]:SetText(collect)
   show(f.collect[1], collect ~= "")
+  if f.wish then
+    local list = V and try(V, "MyWish")
+    f.wish[2]:SetText(list and ns.Wish.About(list, V.Now()) or "No list yet. Make one on Your page of the website.")
+    f.wish[2]:SetWidth(content - 3 * T.pad - 100 - f.wish[3].need - (list and f.wish[4].need + T.gap or 0))
+    show(f.wish[4], list ~= nil)
+    U.Able(f.wish[3], V and V.testing and "Not in the tour" or nil)
+  end
   if role.officer and c then
     officerRow(f)
     local hand = Hand and try(Hand, "Counts")
@@ -1148,6 +1162,9 @@ local function brought()
     for _, r in pairs(t) do at = math.max(at, r.at or 0) end
   end
   add("Gear checks and open places: pasted", at)
+  if ns.Paste.Raider() then out = {} end  -- their page is about their own list alone
+  local mine = V and try(V, "MyWish")
+  add("Your wish list: copied on the website", mine and mine.at)
   return #out > 0 and table.concat(out, "\n") or "Nothing brought in yet."
 end
 
@@ -1315,8 +1332,9 @@ local function greys()
   local f = frames[current]
   if current == "recruit" or current == "bosses" or boxed then
     for _, b in ipairs(shell.buttons()) do add(b) end
-  elseif current == "loot" and f and f.acts then
-    for _, b in ipairs(f.acts) do add(b) end
+  elseif current == "loot" and f then
+    for _, b in ipairs(f.acts or {}) do add(b) end
+    if f.wish then add(f.wish[3]) end
   elseif current == "learn" and f then
     add(f.all)
     add(f.news)
@@ -1404,7 +1422,7 @@ H.Tick = tick
 -- the window at this size: where the pages are and how much room they have
 local function lay(wide, high)
   content, HIGH = wide - LEFT, high - HEAD - NOTES
-  ANS = HIGH - 100
+  ANS = HIGH - LOW
   shell.body:ClearAllPoints()
   shell.body:SetPoint("TOPLEFT", win, "TOPLEFT", LEFT, -HEAD)
   shell.body:SetSize(content, HIGH)
