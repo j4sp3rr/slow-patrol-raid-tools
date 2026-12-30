@@ -12,7 +12,6 @@ local PEOPLE = { Thornbark = { "DRUID", 1030, 360 }, Vexa = { "ROGUE", 1057, 396
 local PUG = "Grubnatz"
 local ITEM, NAME = 1, "Heart of the Drowned Grove"
 local PLAN, PLAN_NAME = 2, "Schematic: Pretend Scope"
-local SHARD, SHARD_NAME = 3, "Pretend Shard"
 -- what the addons of the others "found": one can learn it, one knows it, Vexa is never checked
 local CHECKS = { { "Thornbark", "can" }, { "Old Marrow", "known" } }
 local ANSWERS = { { 2, "Thornbark", "bis" }, { 3, "Pippa Quill", "bis" }, { 4, "Brisket", "bis" }, { 5, "Vexa", "major" }, { 6, "Mirelle", "major" },
@@ -544,7 +543,7 @@ local CHAPTERS = {
       done = function() return v and v.awarded and L.Undone(V.Entries())[v.awarded.id] ~= nil end,
       skip = function() if v and v.awarded then M.Change(v.awarded.id, "undo", "mistake") end end },
   } },
-  { key = "recipes", name = "Recipes", course = "loot", v = 2, steps = {
+  { key = "recipes", name = "Recipes", course = "loot", steps = {
     { words = "A recipe is up: **Need** or **Pass** on its card. The others answer too.",
       at = "pop", show = function(again)
         M.Hide()
@@ -569,16 +568,6 @@ local CHAPTERS = {
         onVote()
       end,
       at = "lootnow", point = function() return M.Part("list") end,
-      leave = function() M.Hide() end },
-    { new = 2, words = "Nobody can wear a shard: it is **Roll or Pass**. The highest roll wins, for 0 GP.",
-      small = "The box ticks itself for such items. Tick or untick it for any item; the addon remembers.",
-      at = "lootnow", show = function()
-        U.Try(ns.Main, "Hide")
-        M.Hide()
-        V.MarkRoll(SHARD, true)  -- in the tour's own record: the game knows nothing of this item
-        M.Single("item:" .. SHARD)
-      end,
-      point = function() return M.Part("roll") end,
       leave = function() M.Hide() end },
   } },
   { key = "bosses", name = "Bosses and the end", course = "loot", v = 2, steps = {
@@ -1221,7 +1210,7 @@ local function evening(between)  -- between chapters the main window stays
     pick = { checked = {}, said = {}, rare = "collector", unc = "collector" }, wish = { v = now - 3600, lists = {} } }
   for name, letter in pairs(LISTS) do pretend.wish.lists[name] = { at = now - 7200, items = { [ITEM] = letter or nil } } end
   pretend.wish.lists[me] = { at = now - 7200, items = { [ITEM] = "m" } }  -- yours: the white edge at the vote
-  fake = { guild = guild, group = group, loc = { [ITEM] = "INVTYPE_TRINKET", [PLAN] = "", [SHARD] = "" }, items = { [ITEM] = NAME, [PLAN] = PLAN_NAME, [SHARD] = SHARD_NAME },
+  fake = { guild = guild, group = group, loc = { [ITEM] = "INVTYPE_TRINKET", [PLAN] = "" }, items = { [ITEM] = NAME, [PLAN] = PLAN_NAME },
     recipe = { [PLAN] = 3 },
     roster = function()
       return { names = table.concat(names, "|"), total = #names, inside = #names - 1, online = online, leader = me, zone = "Barrow Deeps" }
