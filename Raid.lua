@@ -429,11 +429,11 @@ function R.LackLines(text, lacks, here, raid)
   return out
 end
 
--- the buffs in chat: one line per giver; of a giver's blessings that cover everybody the longest is "the rest"
-function R.BuffChat(raid)
-  local out, short, names, by, order = { "Buffs posted" }, R.FirstNames(raid), byLength(raid.players), {}, {}
-  local loose = {}
-  for _, line in ipairs(raid.buffs) do
+-- the website's buff lines ("Giver what: names|everyone", "Giver: Aura", "Giver totems: a, b") -> {giver = {{what, text}}}, the givers in their
+-- order, the lines of nobody here
+function R.Givers(lines, players)
+  local names, by, order, loose = byLength(players), {}, {}, {}
+  for _, line in ipairs(lines) do
     local giver
     for _, n in ipairs(names) do
       if line:sub(1, #n) == n and line:sub(#n + 1, #n + 1):find("[ :]") then giver = n break end
@@ -443,9 +443,122 @@ function R.BuffChat(raid)
       if not by[giver] then by[giver], order[#order + 1] = {}, giver end
       table.insert(by[giver], { what = what, text = text })
     elseif line:sub(1, 3) ~= ">> " then
-      loose[#loose + 1] = short(line)
+      loose[#loose + 1] = line
     end
   end
+  return by, order, loose
+end
+
+-- "Gives instead of Old" or "Gives", as a boss's "Buffs here" says it
+function R.Change(words)
+  local gives, old = words:match("^(.-) instead of (.+)$")
+  return gives or words, old
+end
+
+-- what a player's changes of this boss take the place of
+function R.Olds(o)
+  local out = {}
+  for _, words in ipairs(o and o.changes and o.changes[o.me] or {}) do
+    local _, old = R.Change(words)
+    if old then out[old] = true end
+  end
+  return out
+end
+
+-- the buffs of one boss for one player: {{label, text}}. o: me, names (all of the raid), groups {name = group of this boss}, here {name = true}
+-- or nil, changes {name = {words}}, back {what the last boss replaced = true}
+function R.Buffs(lines, o)
+  local players = {}
+  for i, n in ipairs(o.names) do players[i] = { name = n } end
+  local by, order = R.Givers(lines, players)
+  local short, out, back = R.FirstNames({ players = players }), {}, o.back or {}
+  local function there(n) return not o.here or o.here[n] end
+  local function add(label, words) if words ~= "" then out[#out + 1] = { label = label, text = words } end end
+  local swap = {}  -- [giver] = {[old] = gives}
+  for name, list in pairs(o.changes or {}) do
+    swap[name] = {}
+    for _, words in ipairs(list) do
+      local gives, old = R.Change(words)
+      if old then swap[name][old] = gives end
+    end
+  end
+
+  -- what you give
+  local blessings, lists, total, at, auras, curses, also, totems, used = {}, 0, 0, {}, {}, {}, {}, {}, {}
+  for _, x in ipairs(by[o.me] or {}) do
+    local mine = swap[o.me] or {}
+    if x.what == "totems" then
+      for item in (x.text .. ", "):gmatch("(.-), ") do
+        local old = item .. " Totem"
+        if mine[old] then used[old], totems[#totems + 1] = true, (mine[old]:gsub(" Totem$", "")) .. " (here)"
+        else totems[#totems + 1] = (back[old] and "back to " or "") .. item end
+      end
+    elseif x.what == "" then
+      local list = x.text:find("Aura$") and auras or x.text:find("^Curse") and curses or also
+      if mine[x.text] then used[x.text], list[#list + 1] = true, mine[x.text] .. " (here)"
+      else list[#list + 1] = (back[x.text] and "back to " or "") .. x.text end
+    else
+      local b = at[x.what]
+      if not b then
+        b = { what = x.what, names = {}, n = 0 }
+        at[x.what], blessings[#blessings + 1] = b, b
+        if x.text ~= "everyone" then lists = lists + 1 end
+      end
+      if x.text == "everyone" then b.all = true end
+      for name in (not b.all and x.text .. ", " or ""):gmatch("(.-), ") do
+        b.n, total = b.n + 1, total + 1
+        if there(name) then b.names[#b.names + 1] = name end
+      end
+    end
+  end
+  local most
+  for _, b in ipairs(blessings) do
+    if not b.all and (not most or b.n > most.n) then most = b end
+  end
+  local parts, rest = {}, nil
+  for _, b in ipairs(blessings) do
+    if b.all then parts[#parts + 1] = b.what .. " on all"
+    elseif #b.names > 0 then
+      if b == most and lists > 1 and total == #o.names then rest = b.what .. " on the rest"
+      else parts[#parts + 1] = b.what .. ": " .. short(table.concat(b.names, ", ")) end
+    end
+  end
+  parts[#parts + 1] = rest
+  add("You give", table.concat(parts, " \194\183 "))
+  add("Aura", table.concat(auras, ", "))
+  add("Totems", table.concat(totems, ", "))
+  add("Curse", table.concat(curses, ", "))
+  for _, words in ipairs(o.changes and o.changes[o.me] or {}) do  -- what takes the place of nothing you have: a prayer, a hunter's aspect
+    local gives, old = R.Change(words)
+    if not (old and used[old]) then also[#also + 1] = gives .. " (here)" end
+  end
+  add("Also", table.concat(also, ", "))
+
+  -- what you get
+  local yours, around, seen = {}, {}, {}
+  for _, giver in ipairs(order) do
+    if there(giver) then
+      for _, x in ipairs(by[giver]) do
+        if x.what == "" and x.text:find("Aura$") then
+          local g = o.groups[o.me]
+          if g and o.groups[giver] == g then around[#around + 1] = (swap[giver] and swap[giver][x.text] or x.text) .. " (" .. short(giver) .. ")" end
+        elseif x.what ~= "" and x.what ~= "totems" and not seen[giver .. x.what] then
+          if x.text == "everyone" or (", " .. x.text .. ", "):find(", " .. o.me .. ", ", 1, true) then
+            seen[giver .. x.what], yours[#yours + 1] = true, x.what .. " (" .. short(giver) .. ")"
+          end
+        end
+      end
+    end
+  end
+  add("Your blessings", table.concat(yours, ", "))
+  add("Your auras", table.concat(around, ", "))
+  return out
+end
+
+-- the buffs in chat: one line per giver; of a giver's blessings that cover everybody the longest is "the rest"
+function R.BuffChat(raid)
+  local out, short = { "Buffs posted" }, R.FirstNames(raid)
+  local by, order, loose = R.Givers(raid.buffs, raid.players)
   for _, giver in ipairs(order) do
     local lists, total, most = 0, 0, nil
     for _, x in ipairs(by[giver]) do
@@ -471,7 +584,7 @@ function R.BuffChat(raid)
     end
     out[#out + 1] = now
   end
-  for _, line in ipairs(loose) do out[#out + 1] = line end
+  for _, line in ipairs(loose) do out[#out + 1] = short(line) end
   for i = #out, 3, -1 do  -- as many givers on a line as fit
     if #out[i - 1] + 3 + #out[i] <= MAX_BYTES then out[i - 1] = out[i - 1] .. " / " .. table.remove(out, i) end
   end
@@ -663,7 +776,17 @@ function R.Mine(text, me, here)
   for _, job in ipairs(jobs) do
     for _, l in ipairs(linesOf(job, mine.name, called)) do lines[#lines + 1] = l end
   end
-  return { boss = boss.name, group = mine.group, as = mine.name ~= me and mine.name or nil, lines = lines }
+  local roster, groups, changes, alts = {}, {}, {}, {}
+  for _, p in ipairs(raid.players) do roster[#roster + 1], groups[p.name] = p.name, p.group end
+  for _, job in ipairs(jobs) do
+    for _, x in ipairs(job.label == "Buffs here" and job.items or {}) do
+      changes[x.name] = changes[x.name] or {}
+      table.insert(changes[x.name], x.after)
+    end
+  end
+  for alt, name in pairs(raid.alts) do alts[alt] = name end
+  return { boss = boss.name, group = mine.group, as = mine.name ~= me and mine.name or nil, lines = lines,
+    me = mine.name, roster = roster, groups = groups, changes = changes, alts = alts }
 end
 
 -- ---------------------------------------------------------------- the tank order: the question, the answers, what follows
@@ -1106,6 +1229,7 @@ local function joined(list)
 end
 
 local function me() return (main.unitName("player")) end
+local function now() return type(GetServerTime) == "function" and GetServerTime() or time() end
 
 -- the Bosses page and the Boss bar run on the invented raid while there is one; all else (the game's events, messages, timers) stays on the real one
 local function inTale(fn, ...)
@@ -1430,19 +1554,100 @@ local function share(s, told_)
     after(text)
     note(nr, countUsers)
   end)
+  R.SendBuffs(s.raid)
+end
+
+-- ---- the buffs for everybody's own window: the website's usual lines, in a message of their own behind all else (what a boss changes travels with
+-- the jobs). An addon before 1.2.1 drops it
+
+R.BUFFS_KEPT = 3 * 3600  -- as long as an own assignment is kept
+
+function R.Hash(names)
+  local sorted, h = { unpack(names) }, 0
+  table.sort(sorted)
+  local words = table.concat(sorted, ";")
+  for i = 1, #words do h = (h * 31 + words:byte(i)) % 1000003 end
+  return h
+end
+
+-- kind "bf": enqueued slow, so jobs and groups never wait for it
+-- kind "bf", enqueued slow so jobs and groups never wait for it. With every Post and Groups, also unchanged: who joined, reloaded or logged in since
+-- has it with their assignment
+function R.SendBuffs(raid)
+  local names, lines = {}, {}
+  for i, p in ipairs(raid.players) do names[i] = p.name end
+  lines[1] = R.Hash(names)
+  for _, line in ipairs(raid.buffs) do
+    if line:sub(1, 3) ~= ">> " then lines[#lines + 1] = line end
+  end
+  local words = R.Pack(table.concat(lines, "\n"), db.stamp or { made = data.made or 0, pasted = 0 })
+  if not has(C_ChatInfo, "SendAddonMessage") then return end
+  Ord.bfNr = (Ord.bfNr or 0) + 1
+  enqueue("bf", R.Chunks(words, session, Ord.bfNr, "bf"), function() end, nil, true)
+end
+
+function Ord.fresh(c) return type(c) == "table" and type(c.at) == "number" and now() - c.at < R.BUFFS_KEPT end
+
+-- "bf": the leader's buff lines; the newest groups count when two officers post
+function Ord.buffMessage(text, from)
+  local id = "bf;" .. from
+  boxes[id] = boxes[id] or {}
+  local whole = R.Collect(boxes[id], (text:gsub("^(%d+);bf;", "%1;")))
+  if not whole then return end
+  local packed, stamp = R.Unpack(whole)
+  if not packed or Ord.fresh(db.buffs) and R.Newer(db.buffs, stamp) then return end
+  local lines = {}
+  for line in (packed .. "\n"):gmatch("(.-)\n") do lines[#lines + 1] = line end
+  local hash = tonumber(table.remove(lines, 1))
+  db.buffs = { hash = hash, lines = lines, made = stamp.made, pasted = stamp.pasted, at = now() }
+  return true
+end
+
+-- the buffs for an own assignment (got: R.Mine's), from these lines
+function Ord.buffsOf(got, lines, back)
+  local members, hidden = read()
+  local here
+  if hidden == 0 then
+    here = {}
+    for _, m in ipairs(members) do here[m.name] = true end
+    for alt, name in pairs(got.alts or {}) do
+      if here[alt] then here[name] = true end
+    end
+  end
+  return R.Buffs(lines, { me = got.me, names = got.roster, groups = got.groups, here = here, changes = got.changes, back = back })
+end
+
+-- what the last boss replaced and this one does not: said until the next boss
+function Ord.backFrom(last, got)
+  if type(last) ~= "table" or not last.roster or R.Hash(last.roster) ~= R.Hash(got.roster) then return {} end
+  local was, now_, out = last.boss ~= got.boss and R.Olds(last) or last.back or {}, R.Olds(got), {}
+  for old in pairs(was) do
+    if not now_[old] then out[old] = true end
+  end
+  return out
 end
 
 -- the buffs go along with the first boss of a night, and again when they changed. -> the lines, and what to call once they are out
 local BUFFS_AGAIN = 8 * 3600
-local function buffLines(raid)
+local function buffLines(raid, again)
   if #raid.buffs == 0 then return {} end
   local out = R.BuffChat(raid)
   table.remove(out, 1)
   if not out[1] then return {} end
   local words, sent = table.concat(out, "\n"), db.buffsSent
-  if type(sent) == "table" and sent.words == words and type(sent.at) == "number" and time() - sent.at < BUFFS_AGAIN then return {} end
+  if not again and type(sent) == "table" and sent.words == words and type(sent.at) == "number" and time() - sent.at < BUFFS_AGAIN then return {} end
   if #out[1] + 7 <= MAX_BYTES then out[1] = "Buffs: " .. out[1] else table.insert(out, 1, "Buffs:") end
   return out, function() db.buffsSent = { words = words, at = time() } end
+end
+
+-- "Post again" on the Buffs page: the lines that went with the first boss, under the rules of Post
+function R.PostBuffs()
+  local s = yours()
+  local no = reason("boss", s)
+  if no then return tell(no) end
+  if tour("Post again would put the buffs in raid chat") then return end
+  local lines, sent = buffLines(s.raid, true)
+  if #lines > 0 then post(lines, 0, sent) end
 end
 
 -- the one button: a warning that it is there, then in raid chat who does what for players without the addon, and the buffs
@@ -1665,18 +1870,62 @@ local function paintOwn()
     ownFrame.jobs = text(ownFrame, true)
     ownFrame.jobs:SetPoint("TOPLEFT", T.pad, -56)
     ownFrame.jobs:SetSpacing(3)
+    ownFrame.fold = U.Button(ownFrame, "", function()
+      db.buffsFolded = not db.buffsFolded or nil
+      R.Paint()
+      paintOwn()
+    end)
+    ownFrame.buffs = text(ownFrame, true)
+    ownFrame.buffs:SetSpacing(3)
     U.Close(ownFrame, R.CloseOwn)
   end
+  local buffs = {}
+  if not trial and own.roster and Ord.fresh(db.buffs) and db.buffs.hash == R.Hash(own.roster) then buffs = Ord.buffsOf(own, db.buffs.lines, own.back) end
+  local said = #buffs > 0 and not db.buffsFolded  -- then what this boss changes is said there
   local lines = {}
-  for i, l in ipairs(own.lines) do lines[i] = color(T.label, l.label) .. (l.text ~= "" and "  " .. l.text or "") end
-  if #lines == 0 then lines[1] = color(GREY, "nothing special on this boss") end
+  for _, l in ipairs(own.lines) do
+    if not (said and l.label == "Buff") then lines[#lines + 1] = color(T.label, l.label) .. (l.text ~= "" and "  " .. l.text or "") end
+  end
+  if #own.lines == 0 then lines[1] = color(GREY, "nothing special on this boss") end
   for _, l in ipairs(trial and {} or ownNotes(own.boss)) do lines[#lines + 1] = color(T.label, l.label) .. "  " .. l.text end
   ownFrame.title:SetText(own.boss)
   ownFrame.group:SetText((own.group and "Group " .. own.group or "") .. (own.as and color(GREY, "  as " .. own.as) or ""))
   ownFrame.jobs:SetText(table.concat(lines, "\n"))
   local wide = math.max(T.own, U.Width(own.boss, T.title, true) + 2 * T.pad + T.low + 8, U.Width(ownFrame.group:GetText(), T.body) + 2 * T.pad)
   ownFrame.jobs:SetWidth(wide - 2 * T.pad)
-  ownFrame:SetSize(wide, 56 + high(ownFrame.jobs) + T.pad)
+  local down = 56 + (#lines > 0 and high(ownFrame.jobs) or 0)
+  if #buffs > 0 then
+    ownFrame.fold:SetText(db.buffsFolded and "Show buffs" or "Hide buffs")
+    ownFrame.fold:SetWidth(ownFrame.fold.need)
+    ownFrame.fold:ClearAllPoints()
+    ownFrame.fold:SetPoint("TOPLEFT", T.pad, -(down + 8))
+    ownFrame.fold:Show()
+    down = down + 8 + T.high
+  else
+    ownFrame.fold:Hide()
+  end
+  if said then
+    local words = {}
+    for i, l in ipairs(buffs) do words[i] = color(T.label, l.label) .. "  " .. l.text end
+    ownFrame.buffs:SetText(table.concat(words, "\n"))
+    ownFrame.buffs:SetWidth(wide - 2 * T.pad)
+    ownFrame.buffs:ClearAllPoints()
+    ownFrame.buffs:SetPoint("TOPLEFT", T.pad, -(down + 4))
+    ownFrame.buffs:Show()
+    down = down + 4 + high(ownFrame.buffs)
+  else
+    ownFrame.buffs:Hide()
+  end
+  -- while the same boss is shown it grows downwards: its top stays where it is
+  if ownFrame:IsShown() and ownFrame.of == own.boss and ownFrame.GetLeft then
+    local left, top = ownFrame:GetLeft(), ownFrame:GetTop()
+    if left and top then
+      ownFrame:ClearAllPoints()
+      ownFrame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, top)
+    end
+  end
+  ownFrame.of = own.boss
+  ownFrame:SetSize(wide, down + T.pad)
   ownFrame:Show()
 end
 
@@ -1726,7 +1975,6 @@ end
 -- ---------------------------------------------------------------- the tank order in the game
 
 
-local function now() return type(GetServerTime) == "function" and GetServerTime() or time() end
 
 -- "20 Dec"
 function Ord.dayMonth(at) return (date("%d %b", at):gsub("^0", "")) end
@@ -2706,8 +2954,12 @@ function Ord.barMine(s, wide)
   if got == nil then return end
   if not got then return { color(GREY, "You are not in the groups") }, {} end
   local lines = { color(T.label, "You") .. "  " .. (got.group and "Group " .. got.group or "") .. (got.as and color(GREY, "  as " .. got.as) or "") }
-  for _, l in ipairs(got.lines) do lines[#lines + 1] = color(T.label, l.label) .. (l.text ~= "" and "  " .. l.text or "") end
+  local buffs = db.buffsFolded and {} or Ord.buffsOf(got, s.raid.buffs, Ord.backFrom(own, got))
+  for _, l in ipairs(got.lines) do
+    if not (#buffs > 0 and l.label == "Buff") then lines[#lines + 1] = color(T.label, l.label) .. (l.text ~= "" and "  " .. l.text or "") end
+  end
   if #got.lines == 0 then lines[2] = color(GREY, "nothing special on this boss") end
+  for _, l in ipairs(buffs) do lines[#lines + 1] = color(T.label, l.label) .. "  " .. l.text end
   local shown_, over = {}, {}
   for i, l in ipairs(lines) do
     local long = U.Width(l, T.body) > wide
@@ -3307,7 +3559,7 @@ local page = { places = {} }  -- the Tanks row and the strat
 local function layPage()
   local strat = page.says and page.says:GetText() or ""
   local shown_ = {}
-  for _, k in ipairs({ "boss", "groups", "invite", "ask", "copy", "clear", "back", "move", "bar", "pugs" }) do
+  for _, k in ipairs({ "boss", "groups", "again", "invite", "ask", "copy", "clear", "back", "move", "bar", "pugs" }) do
     if acts[k] and acts[k]:IsShown() then shown_[#shown_ + 1] = acts[k] end
   end
   local lines, x = 1, 0
@@ -3367,6 +3619,7 @@ function R.BuildPane(win, hubbed)
     acts.ask = button(side, "Ask all bosses", R.AskAll)
     acts.clear = button(side, "Clear groups", hub.clear)
   end
+  acts.again = button(side, "Post again", told(function() R.PostBuffs() end))
   acts.copy = button(side, "Copy for the website", told(Ord.copy))
   acts.pugs = button(side, "Add pugs", function() U.Try(ns.Pug, "Again") end)
   acts.back = button(side, "Back", told(function() setup = false R.Paint() end))
@@ -3582,7 +3835,7 @@ end
 
 local function paintBuffs(raid)
   title:SetText(BUFFS)
-  sub:SetText("\"Post\" sends this with the first boss of the night")
+  sub:SetText("\"Post\" sends this with the first boss of the night, \"Post again\" now")
   for _, x in ipairs(raid.buffs) do
     if x:sub(1, 3) ~= ">> " then row("", coloured(x, raid), 0, true) end
   end
@@ -3734,6 +3987,8 @@ function R.PaintPane(wide)
   for _, k in ipairs({ "move", "back" }) do
     if setup then acts[k]:Show() else acts[k]:Hide() end
   end
+  if buffsShown and not setup and #at.buffs > 0 then acts.again:Show() else acts.again:Hide() end
+  able(acts.again, look and "This is not your raid" or reason("boss", s))
   acts.groups:SetText(groupsLabel(not look and s or nil))
   for _, k in ipairs({ "boss", "groups" }) do able(acts[k], look and "This is not your raid" or reason(k, s)) end
   -- only for the officer who leads, and only while there is a stranger to add
@@ -3949,6 +4204,7 @@ function R.Read(text, from)
   local n = R.Count(new)
   data, db.text, db.choice, look, setup, buffsShown, moving = new, text, nil, nil, false, false, nil
   db.stamp = from or { made = new.made or 0, pasted = now() }
+  if db.buffs and R.Newer(db.stamp, db.buffs) then db.buffs = nil end  -- received for other groups
   if not from then announce() end
   paintBar()
   return n .. " players read" .. (skipped > 0 and ", " .. skipped .. " lines not read" or "")
@@ -4026,6 +4282,7 @@ end
 -- forgets the pasted groups; your boss order and tank swaps stay
 function R.Clear()
   data, db.text, db.choice, look, setup, buffsShown, moving = nil, nil, nil, nil, false, false, nil
+  db.buffs = nil
   R.Paint()
 end
 
@@ -4056,6 +4313,7 @@ function R.Loaded(shared)
   session = time() % 1000000
   local kept = db.mine
   if type(kept) == "table" and type(kept.own) == "table" and type(kept.at) == "number" and now() - kept.at < 3 * 3600 then own = kept.own else db.mine = nil end
+  if not Ord.fresh(db.buffs) then db.buffs = nil end
   if has(C_ChatInfo, "RegisterAddonMessagePrefix") then C_ChatInfo.RegisterAddonMessagePrefix(PREFIX) end
   local function again()
     announce()
@@ -4087,12 +4345,13 @@ function R.Event(event)
     paintOwn()
   end
   if event == "GROUP_ROSTER_UPDATE" and not IsInRaid() then
-    want, db.mine = nil, nil
+    want, db.mine, db.buffs = nil, nil, nil
     own, boxes, answered, users = nil, {}, {}, {}
     tk = { nr = tk.nr, pending = {} }
     paintOwn()
     R.PaintOrder()
   end
+  if event == "GROUP_ROSTER_UPDATE" and IsInRaid() and own then paintOwn() end  -- who left is not named
   if event == "PLAYER_REGEN_ENABLED" or event == "ENCOUNTER_END" then Ord.signal() end
   if event == "PLAYER_REGEN_ENABLED" and tk.ask then
     if tk.later then Ord.openOrder(tk.later) end
@@ -4277,6 +4536,10 @@ function R.Message(prefix, text, channel, sender)
     return
   end
   if (from.rank or 0) == 0 then return end
+  if text:match("^%d+;bf;") then
+    if Ord.buffMessage(text, from.name) then paintOwn() end
+    return
+  end
   boxes[from.name] = boxes[from.name] or {}
   local whole, theirs = R.Collect(boxes[from.name], text)
   local here = {}
@@ -4285,6 +4548,10 @@ function R.Message(prefix, text, channel, sender)
   if got == nil then return end
   local changed = got and not (own and Ord.said(own) == Ord.said(got))
   if changed then db.meHidden = nil end
+  if got then
+    got.back = Ord.backFrom(own, got)
+    if db.buffs and db.buffs.hash == R.Hash(got.roster) then db.buffs.at = now() end  -- kept as long as the assignment
+  end
   own = got or nil
   db.mine = own and { own = own, at = now() } or nil  -- for a /reload in the middle of the night
   paintOwn()

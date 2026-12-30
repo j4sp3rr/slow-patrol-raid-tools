@@ -8,6 +8,12 @@
 **Boss bar**
 - On a boss with one tank you can change who it is: the tank is a button, on the Boss bar, the Bosses page and in Tank order. That boss then follows the new tank, assignments and all. **All bosses** and **Ask tanks** leave these bosses alone. It needs groups copied from the website after this version
 
+**Buffs**
+- Your assignment window shows the buffs for the boss: what you give (blessings, aura, totems, curse), and which blessings and auras you get, and from whom. **Hide buffs** folds them away
+- What a boss changes says **here**, and on the next boss **back to**. Officers see the same lines on the Boss bar
+- Raiders need this version to see them. Older versions keep the chat line
+- The Buffs page has **Post again**: the buff lines go to raid chat once more
+
 **Loot**
 - Shards, the owl statuette and other things nobody can wear are voted on with **Roll** or **Pass**: the highest roll wins, for 0 GP. No price to type
 - Raid control has a box **Roll or Pass** for any item not put up yet. It is remembered for that item; a price typed beside it no longer changes the kind

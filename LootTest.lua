@@ -380,7 +380,7 @@ local CHAPTERS = {
   } },
   { key = "job", name = "Your assignments", course = "basics", v = 5, steps = {
     { new = 4, words = "Click **Your assignments**: a small window shows your group and what you do on the boss the raid leader posted. Click it again and the window is hidden.",
-      small = "On a raid night the window comes by itself when a boss is posted, lights up and makes a sound when it changes, and lights up at a ready check. Closed with its cross, it comes back then. With the Boss bar open, your assignment is in the bar and follows the boss it is on.",
+      small = "On a raid night the window comes by itself when a boss is posted, lights up and makes a sound when it changes, and lights up at a ready check. Closed with its cross, it comes back then. With the Boss bar open, your assignment is in the bar and follows the boss it is on. Under your jobs: what you give on that boss, your blessings and your auras.",
       at = "main", show = examples, point = hub("bar:me"),
       done = function() return U.Try(R(), "Part", "own") and true end, skip = function() U.Try(R(), "PretendShown") end },
     { new = 5, words = "Overview has the same words, and the evening so far: bosses, loot and the EP you earned. Nothing here needs a click.",
