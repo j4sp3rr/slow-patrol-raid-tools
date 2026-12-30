@@ -152,7 +152,8 @@ function C.Ask()
   if asking or V.testing then return end
   if V.Locked() then  -- once, a few seconds after the fight
     owed = V.InRaid() and V.Officer(V.Me()) and true or false
-    return C.Locked()
+    C.Locked()
+    return changed()  -- the open window: it now comes after the fight
   end
   if not due() then return end
   asking, wasRaid = {}, true
@@ -238,7 +239,8 @@ function C.Paint()
   if not (win and win:IsShown()) then return end
   local r = not V.testing and result or nil  -- the tour shows no real name
   win.when:SetText(asking and "Checking, " .. ANSWERS .. " seconds" or r and "Checked " .. r.at or "Not checked")
-  win.note:SetText(not V.InRaid() and "You are not in a raid group." or V.Locked() and "A boss fight is going on: checks again after the fight."
+  win.note:SetText(not V.InRaid() and "You are not in a raid group." or V.Locked() and (owed and "A boss fight is going on: checks again after the fight."
+      or "A boss fight is going on. Next check: at a join, or within 5 minutes.")
     or asking and r and "The lists below are from " .. r.at .. "." or "Again when somebody joins and every 5 minutes, not in a boss fight.")
   local no = why()
   U.Able(win.now, no)
