@@ -329,7 +329,7 @@ local function holds(role, r) return role == r or role == "MR" and (r == "M" or 
 -- tonight's "Add as pug?" answers; any: a damage place of one side takes both; me: your name.
 -- -> {title, rows, open (nil when nothing is open), needs = {missing = names, unfilled, want = {role = places}, sides, complete, replaced, noRole, alone}}
 function T.Needs(needs, raid, here, roles, any, me)
-  local n = { missing = {}, unfilled = 0, want = { T = 0, H = 0, M = 0, R = 0, MR = 0 }, noRole = 0, alone = true }
+  local n = { missing = {}, unfilled = 0, want = { T = 0, H = 0, M = 0, R = 0, MR = 0 }, noRole = 0, closed = 0, alone = true }
   for _, h in ipairs(here.here) do
     if h.char ~= me then n.alone = false end
   end
@@ -371,7 +371,10 @@ function T.Needs(needs, raid, here, roles, any, me)
             if score > top then at, top = i, score end
           end
         end
-        if at then table.remove(places, at) end
+        if at then
+          table.remove(places, at)
+          n.closed = n.closed + 1
+        end
       end
     end
   end
@@ -422,7 +425,7 @@ function T.NeedsWords(n, raid, two, fits)
   if n.complete then
     return "Raid " .. raid .. " is complete: " .. (n.replaced and "every place is filled" or "nobody is missing") .. ". The list looks ahead."
   end
-  if n.alone then return "Nobody of Raid " .. raid .. " is with you yet: every place counts as open." end
+  if n.alone and n.closed == 0 then return "Nobody of Raid " .. raid .. " is with you yet: every place counts as open." end
   local want = {}
   for _, r in ipairs({ "T", "H", "M", "R", "MR" }) do
     local k = n.want[r]

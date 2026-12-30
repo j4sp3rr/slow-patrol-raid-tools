@@ -1079,7 +1079,7 @@ local users = {}        -- who answered that they have the addon
 local tale, inside      -- the tour's invented raid (R.Pretend); true while the page or the bar works on it
 local toldNoSend = false
 local own, ownFrame     -- your own assignment (R.Mine) and its frame
-local Ord = { W = 740, H = 580, LEAST = 650, ROW = 30, CLOSE_AFTER = 600 }  -- the tank order's parts and helpers (Lua allows 200 locals a file). A question closes after CLOSE_AFTER s or at the first boss pull
+local Ord = { asks = {}, W = 740, H = 580, LEAST = 650, ROW = 30, CLOSE_AFTER = 600 }  -- the tank order's parts and helpers (Lua allows 200 locals a file). A question closes after CLOSE_AFTER s or at the first boss pull
 
 local function has(t, key) return type(t) == "table" and type(t[key]) == "function" end
 local function color(hex, s) return "|cff" .. hex .. s .. "|r" end
@@ -3785,13 +3785,36 @@ function Ord.addLine()
   U.Try(ns.Main, "Refresh")
 end
 
-function Ord.takeLine(whole)
-  local made, pasted, form, body = whole:match("^(%d+);(%d+)\t([zr])(.*)$")
-  if form == "z" then
+-- The line is asked for when it did not come: once a round, of one officer. Ord.asks: {["<officer> <made>;<pasted>"] = times asked},
+-- NEVER after their clear no. Ord.cannot: the text's mark when it cannot be unpacked here, so that nobody is asked again
+local NEVER, ASKS = 99, 3
+local PACKED_MOST, LINE_MOST = 32768, 131072  -- characters: several times the largest line of the website's test raids, packed and whole
+
+function Ord.ask(mark, sender, name)
+  local key = name .. " " .. mark
+  if Ord.cannot == mark or (Ord.asks[key] or 0) >= ASKS or GetTime() - (Ord.lineAt or -ANNOUNCE) < ANNOUNCE - LOST then return end
+  Ord.asks[key], Ord.lineAt = (Ord.asks[key] or 0) + 1, GetTime()
+  enqueue("cq", { VERSION .. ";cq;" .. mark .. ";n" }, function() end, sender)
+end
+
+function Ord.takeLine(whole, name)
+  local made, pasted, form, body = whole:match("^(%d+);(%d+)\t([zrn])(.*)$")
+  if not made then return end
+  local mark = made .. ";" .. pasted
+  if form == "z" and #body <= PACKED_MOST then
     local ok, got = pcall(function() return C_EncodingUtil.DecompressString(C_EncodingUtil.DecodeBase64(body)) end)
-    body = ok and got or nil
+    if not (ok and type(got) == "string") then
+      Ord.cannot = mark
+      return
+    end
+    body, form = got, "r"
   end
-  if not (made and type(body) == "string" and body:find("^SPN1;")) then return end
+  -- one line, not too long, the website's: a line break would put other lines into the kept text
+  if form ~= "r" or #body > LINE_MOST or body:find("[\r\n]") or not body:find("^SPN1;") then
+    Ord.asks[name .. " " .. mark] = NEVER
+    return
+  end
+  Ord.asks[name .. " " .. mark] = nil
   Ord.late = { made = tonumber(made), pasted = tonumber(pasted), line = body }
   Ord.addLine()
 end
@@ -3818,7 +3841,7 @@ local function compMessage(kind, text, from, sender, channel)
     local whole = R.Collect(boxes[id], VERSION .. ";" .. text, COMP_PARTS)
     if whole then
       boxes[id] = nil
-      Ord.takeLine(whole)
+      Ord.takeLine(whole, from.name)
     end
     return
   end
@@ -3826,8 +3849,13 @@ local function compMessage(kind, text, from, sender, channel)
   if kind == "cq" and askedMade then
     local mark = stamp()
     local _, line = Ord.split(db.text or "")
-    if channel == "WHISPER" and line and tonumber(askedMade) == mark.made and tonumber(askedPasted) == mark.pasted then
-      Ord.sendLine(line, mark, sender, from.name)
+    if channel == "WHISPER" and tonumber(askedMade) == mark.made and tonumber(askedPasted) == mark.pasted then
+      if line then
+        Ord.sendLine(line, mark, sender, from.name)
+      else  -- a clear no: not asked again
+        compNr = compNr + 1
+        enqueue("cn" .. from.name, R.Chunks(mark.made .. ";" .. mark.pasted .. "\tn", session, compNr, "cn"), function() end, sender, "last")
+      end
     end
     return
   end
@@ -3856,9 +3884,8 @@ local function compMessage(kind, text, from, sender, channel)
       enqueue("cq", { VERSION .. ";cq;" .. text }, function(why) if why then want = nil end end, sender)
     elseif channel == "RAID" and R.Newer(own_, theirs) then
       announce(sender)
-    elseif data and not data.needs and theirs.made == own_.made and theirs.pasted == own_.pasted
-      and GetTime() - (Ord.lineAt or -LOST) >= LOST then  -- the line got lost (a boss pull, a reload): ask for it
-      enqueue("cq", { VERSION .. ";cq;" .. text .. ";n" }, function() end, sender)
+    elseif data and not data.needs and theirs.made == own_.made and theirs.pasted == own_.pasted then
+      Ord.ask(text, sender, from.name)  -- the line got lost (a boss pull, a reload)
     end
   elseif channel == "WHISPER" and db.text and theirs.made == own_.made and theirs.pasted == own_.pasted then
     compNr = compNr + 1

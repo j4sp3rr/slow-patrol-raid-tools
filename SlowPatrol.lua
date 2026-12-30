@@ -292,8 +292,11 @@ function Z.needs()
       if r.no == Z.hand.no then raid = r end
     end
   end
-  raid = raid or U.Try(ns.Pug, "RaidOf", data, members, me) or U.Try(Raid, "Pick", data, me) or data.raids[1]
+  local own = U.Try(ns.Pug, "RaidOf", data, members, me) or U.Try(Raid, "Pick", data, me) or data.raids[1]
+  raid = raid or own
   local here = Raid.Here(raid, members)
+  -- only in the raid your group is does somebody from outside it stand in; another raid chosen by hand: just its own players
+  if raid ~= own then here.extra, here.bench = {}, {} end
   for _, list in ipairs({ here.extra, here.bench }) do
     for _, p in ipairs(list) do p.spec = (store().results[p.name] or {}).spec end
   end
