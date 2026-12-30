@@ -3786,13 +3786,13 @@ function Ord.addLine()
 end
 
 -- The line is asked for when it did not come: once a round, of one officer. Ord.asks: {["<officer> <made>;<pasted>"] = times asked},
--- NEVER after their clear no. Ord.cannot: the text's mark when it cannot be unpacked here, so that nobody is asked again
+-- NEVER after their clear no, and after a line of theirs that cannot be unpacked or is not one
 local NEVER, ASKS = 99, 3
 local PACKED_MOST, LINE_MOST = 32768, 131072  -- characters: several times the largest line of the website's test raids, packed and whole
 
 function Ord.ask(mark, sender, name)
   local key = name .. " " .. mark
-  if Ord.cannot == mark or (Ord.asks[key] or 0) >= ASKS or GetTime() - (Ord.lineAt or -ANNOUNCE) < ANNOUNCE - LOST then return end
+  if (Ord.asks[key] or 0) >= ASKS or GetTime() - (Ord.lineAt or -ANNOUNCE) < ANNOUNCE - LOST then return end
   Ord.asks[key], Ord.lineAt = (Ord.asks[key] or 0) + 1, GetTime()
   enqueue("cq", { VERSION .. ";cq;" .. mark .. ";n" }, function() end, sender)
 end
@@ -3803,11 +3803,7 @@ function Ord.takeLine(whole, name)
   local mark = made .. ";" .. pasted
   if form == "z" and #body <= PACKED_MOST then
     local ok, got = pcall(function() return C_EncodingUtil.DecompressString(C_EncodingUtil.DecodeBase64(body)) end)
-    if not (ok and type(got) == "string") then
-      Ord.cannot = mark
-      return
-    end
-    body, form = got, "r"
+    if ok and type(got) == "string" then body, form = got, "r" end
   end
   -- one line, not too long, the website's: a line break would put other lines into the kept text
   if form ~= "r" or #body > LINE_MOST or body:find("[\r\n]") or not body:find("^SPN1;") then

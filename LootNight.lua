@@ -794,7 +794,8 @@ end
 local function dayKey(t) return date("%Y-%m-%d", t - 6 * 3600) end
 
 -- A new raid is imported: the pasted groups' own date is later than the night of the last raid, so Overview and the tab Night show that
--- one. Without a date: the groups were made after the last raid ended. -> nil, or {id, date, title, old(t): t is of an earlier raid}
+-- one. Without a date: the groups were made after the last raid ended. -> nil, or {id, date, title, old(t): t is of an earlier raid}.
+-- Nothing of the last 6 hours is ever old: next week's groups may be imported on an evening that has a raid of its own
 function N.Fresh()
   if not db or db.night or V.testing and not V.fake or not (ns.Raid and ns.Raid.Day) then return end
   local day, made, title = U.Try(ns.Raid, "Day")
@@ -814,9 +815,9 @@ function N.Fresh()
   end
   if not key then return end
   if day and day:match("^%d%d%d%d%-%d%d%-%d%d$") then
-    if day > key then return { id = day, date = day, title = title, old = function(t) return dayKey(t) < day end } end
+    if day > key then return { id = day, date = day, title = title, old = function(t) return V.Now() - t >= 6 * 3600 and dayKey(t) < day end } end
   elseif made and made > ended then
-    return { id = made, title = title, old = function(t) return t < made end }
+    return { id = made, title = title, old = function(t) return V.Now() - t >= 6 * 3600 and t < made end }
   end
 end
 

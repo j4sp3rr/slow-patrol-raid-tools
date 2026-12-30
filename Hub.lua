@@ -578,12 +578,19 @@ end
 
 local dayWords = U.Day
 
--- tonight's raid, for the empty list: its title, its day and, when known, the start
-local function tonightWords(fresh)
-  local day, start = fresh.date and fresh.date, nil
+-- the planned start of the imported raid, when known; and whether that raid is tonight's
+local function plannedFor(fresh)
+  local today, start = date("%Y-%m-%d", V.Now() - 6 * 3600), nil
   for _, p in ipairs(V.Settings().nights) do
-    if date("%Y-%m-%d", p.start - 6 * 3600) == (day or date("%Y-%m-%d", V.Now() - 6 * 3600)) then start = p.start end
+    if date("%Y-%m-%d", p.start - 6 * 3600) == (fresh.date or today) then start = p.start end
   end
+  return start, not fresh.date or fresh.date == today  -- without a date the line under it shows today
+end
+
+-- the imported raid, for the empty list: its title, its day and, when known, the start
+local function tonightWords(fresh)
+  local start, tonight_ = plannedFor(fresh)
+  local day = fresh.date
   if start then
     day = dayWords(start)
   elseif day then  -- noon of "2026-12-27", in days since 1970 (the game's time() takes no table everywhere)
@@ -595,7 +602,7 @@ local function tonightWords(fresh)
   else
     day = dayWords(V.Now())
   end
-  return "Tonight: " .. fresh.title .. "\n" .. day .. (start and ", starts " .. date("%H:%M", start) or "") .. "\nNothing has happened yet."
+  return (tonight_ and "Tonight: " or "Next raid: ") .. fresh.title .. "\n" .. day .. (start and ", starts " .. date("%H:%M", start) or "") .. "\nNothing has happened yet."
 end
 
 local ROWS, FACT = 26, 36
@@ -800,7 +807,19 @@ local function paintTonight(f)
   local night
   local fresh = guild and N and try(N, "Fresh")
   local last  -- with a new raid imported, the last one is a line at the foot of the list that opens it
-  if guild then last = H.Last(c.entries, c.votes, N and try(N, "Key"), fresh and c.now + 7 * 86400 or c.now) end
+  if guild and fresh then  -- the newest raid before today's, also a few hours after it
+    local earlier = {}
+    for id, e in pairs(c.entries) do
+      if e.night ~= day() then earlier[id] = e end
+    end
+    local votes = {}
+    for _, v in ipairs(c.votes) do
+      if v.at and date("%Y-%m-%d", v.at - 6 * 3600) ~= day() then votes[#votes + 1] = v end
+    end
+    last = H.Last(earlier, votes, N and try(N, "Key"), c.now + 7 * 86400)
+  elseif guild then
+    last = H.Last(c.entries, c.votes, N and try(N, "Key"), c.now)
+  end
   if fresh and last and opened ~= fresh.id then
     night = nil
   else
@@ -811,10 +830,10 @@ local function paintTonight(f)
     for _, v in ipairs(c.votes) do
       if v.at and not fresh.old(v.at) then votes[#votes + 1] = v end
     end
-    c.key, c.votes, c.kills, c.start = "new", votes, nil, nil
+    c.key, c.votes, c.kills, c.start = day(), votes, nil, nil  -- what tonight has of its own stays
   end
   if fresh and last then
-    f.back:SetText(night and "Back to tonight" or "Last raid: " .. dayWords(last.from) .. ", " .. last.bosses .. (last.bosses == 1 and " boss" or " bosses"))
+    f.back:SetText(night and (select(2, plannedFor(fresh)) and "Back to tonight" or "Back to the next raid") or "Last raid: " .. dayWords(last.from) .. ", " .. last.bosses .. (last.bosses == 1 and " boss" or " bosses"))
     f.back.goes = not night and fresh.id or nil
     f.back:SetSize(LISTW - 22, T.high)
   end
