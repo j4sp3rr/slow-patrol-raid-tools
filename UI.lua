@@ -995,6 +995,8 @@ local function screen()
   return (UIParent.GetWidth and UIParent:GetWidth() or 99999) / size, (UIParent.GetHeight and UIParent:GetHeight() or 99999) / size
 end
 
+U.Screen = screen  -- in the windows' own units
+
 local function saved(w)
   local s, least = w.store[w.key .. "Size"], w.sizer.o.least
   if type(s) == "table" and type(s.w) == "number" and type(s.h) == "number" and s.w >= least[1] and s.h >= least[2] then return s end
@@ -1012,7 +1014,7 @@ end
 
 local function fit(w)
   local left, top = w.placed and w:GetLeft(), w.placed and w:GetTop()
-  if left and top then  -- hung from its top left corner, so that only the other edges move
+  if left and top and w:GetPoint() ~= "TOPLEFT" then  -- hung from its top left corner, so that only the other edges move
     w:ClearAllPoints()
     w:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, top)
   end
@@ -1025,12 +1027,13 @@ function U.Resize(w, wide, high)
   local sw, sh = screen()
   wide = wide or was and was.w or o.first[1]
   w.store[w.key .. "Size"] = { w = math.floor(math.max(o.least[1], math.min(wide, sw)) + .5), h = math.floor(math.max(o.least[2], math.min(high, sh)) + .5) }
+  if o.note then o.note(w.store[w.key .. "Size"]) end  -- what else the window keeps with its size
   fit(w)
 end
 
 function U.Sized()
   for _, w in ipairs(grips) do
-    if w.store[w.key .. "Size"] ~= nil then return true end
+    if w.store[w.key .. "Size"] ~= nil or w.sizer.o.sized and w.sizer.o.sized() then return true end
   end
   return false
 end
@@ -1038,6 +1041,7 @@ end
 function U.FirstSizes()
   for _, w in ipairs(grips) do
     w.store[w.key .. "Size"] = nil
+    if w.sizer.o.clear then w.sizer.o.clear() end
     fit(w)
   end
 end

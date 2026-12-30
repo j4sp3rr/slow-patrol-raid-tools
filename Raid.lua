@@ -2084,7 +2084,9 @@ function Ord.places(pool, parent, o)
     b:SetText(color(T.label, k) .. " " .. (lit and w.class == "SHAMAN" and name or classed(name, w.class)))
     b:SetSize(o.width, T.high)
     b:ClearAllPoints()
-    b:SetPoint("TOPLEFT", o.x + (k - 1) * (o.width + (o.gap or 4)), o.y)
+    local at, line = k - 1, 0
+    if o.per then at, line = (k - 1) % o.per, math.floor((k - 1) / o.per) end
+    b:SetPoint("TOPLEFT", o.x + at * (o.width + (o.gap or 4)), o.y - line * (T.high + T.gap))
     b.place, b.o = k, o
     able(b, o.why, lit)
     b:Show()
@@ -2594,19 +2596,31 @@ end
 
 -- ---- the Boss bar, one panel with a set height: title, buttons, a line, the tanks, your own assignment, the notes
 
-local BAR = { W = 380, COLS = 3, LINE = 104, TANKS = 136, OWN = 214, NOTES = 285, EDGE = 9, LEAST = 328 }  -- where the bar's parts start; least: two lines of notes
+-- where the bar's parts start in three columns; least: two lines of notes. LEASTW: two columns. Three become two under DOWN, two three from DOWN + BACK
+local BAR = { W = 380, LINE = 104, TANKS = 136, OWN = 214, NOTES = 285, EDGE = 9, LEAST = 328, LEASTW = 260, DOWN = 356, BACK = 24 }
 
--- the height you chose by dragging the lower edge or in Options; else the design's for your screen
+-- the same in cols columns, with `lines` lines of tank buttons: two columns have a line more for the boss's name and one for the buttons
+function Ord.layout(cols, lines)
+  local two = cols == 2 and 54 or 0
+  local more = cols == 2 and 32 * (lines - 1) or 0
+  return { cols = cols, TOP = cols == 2 and 62 or 40, LINE = BAR.LINE + two, TANKS = BAR.TANKS + two, OWN = BAR.OWN + two + more,
+    NOTES = BAR.NOTES + two + more, LEAST = BAR.LEAST + two + more }
+end
+
+-- the height you chose by dragging the corner or in Options; else the design's for your screen. Never under what the bar shows now
 function R.Height(new)
   local store = SlowPatrolDB.raid
   if new then
     store.barHeight = math.floor(new + 0.5)
+    if type(store.posSize) == "table" then store.posSize.h = math.max(BAR.LEAST, store.barHeight) end
     R.Paint()
   end
-  local screen = UIParent.GetHeight and UIParent:GetHeight() or 1440
-  local h = type(store.barHeight) == "number" and store.barHeight or (screen >= 1300 and 419 or BAR.LEAST)
-  return math.max(BAR.LEAST, math.min(h, math.max(BAR.LEAST, screen)))
+  local least = Ord.least or BAR.LEAST
+  local _, screen = U.Screen()
+  return math.max(least, math.min(store.barHeight or Ord.firstHigh(), math.max(least, screen)))
 end
+
+function Ord.firstHigh() return (UIParent.GetHeight and UIParent:GetHeight() or 1440) >= 1300 and 419 or BAR.LEAST end
 
 -- the plan of the fight and what to call out per role, your own first. The website's warnings stay off the bar: it is on stream
 function Ord.barNotes(s)
@@ -2690,38 +2704,23 @@ end
 
 R.ChooseNotes = Ord.chooseNotes  -- the Windows list's line
 
--- the lower edge is dragged to set how tall the bar is
-function Ord.gripOf(f)
-  local grip = CreateFrame("Frame", nil, f)
-  grip:SetPoint("BOTTOMLEFT")
-  grip:SetPoint("BOTTOMRIGHT")
-  grip:SetHeight(BAR.EDGE)
-  grip:EnableMouse(true)
-  if grip.SetHitRectInsets then grip:SetHitRectInsets(0, 0, -8, -8) end  -- 25 high to the mouse
-  local mark = U.Solid(grip, T.fieldEdge)
-  mark:SetSize(36, 3)
-  mark:SetPoint("CENTER")
-  U.On(grip, "OnMouseDown", function()
-    if not (f.StartSizing and f.SetResizable) then return end
-    local left, top = f:GetLeft(), f:GetTop()
-    if left and top then  -- hung from its top, so that only the lower edge moves
-      f:ClearAllPoints()
-      f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, top)
-    end
-    f:SetResizable(true)
-    local most = UIParent.GetHeight and UIParent:GetHeight() or 1440
-    if f.SetResizeBounds then f:SetResizeBounds(f.wide, BAR.LEAST, f.wide, most) elseif f.SetMinResize then f:SetMinResize(f.wide, BAR.LEAST) f:SetMaxResize(f.wide, most) end
-    f.sizing = true
-    f:StartSizing("BOTTOM")
-  end)
-  U.On(grip, "OnMouseUp", function()
-    if not f.sizing then return end
-    f.sizing = nil
-    f:StopMovingOrSizing()
-    U.Keep(f)
-    R.Height(f:GetHeight())
-  end)
-  return grip
+-- the shared grip in the lower right corner. The bar keeps its number of columns with its size, and barHeight stays the height
+function Ord.grip(f)
+  U.Grip(f, { first = { BAR.W, Ord.firstHigh() }, least = { BAR.LEASTW, BAR.LEAST },
+    need = function() return f.need2 or BAR.LEASTW end,
+    apply = function() if f.built then R.Paint() end end,
+    follow = function(wide, high)  -- the size under the cursor, which the bar may not be able to take
+      f.want = { wide, high }
+      R.Paint()
+    end,
+    note = function(size)
+      local store = SlowPatrolDB.raid
+      size.cols = f.cols
+      store.barHeight = f.want and math.max(BAR.LEAST, math.floor(f.want[2] + .5)) or size.h
+      size.h = math.max(BAR.LEAST, store.barHeight)
+    end,
+    sized = function() return SlowPatrolDB.raid.barHeight ~= nil end,
+    clear = function() SlowPatrolDB.raid.barHeight = nil end })
 end
 
 local function buildBar()
@@ -2733,7 +2732,8 @@ local function buildBar()
   bar.next = button(bar, ">", told(function() turn(1) end), { small = true })
   U.Close(bar, R.ToggleBar)
   bar.next:SetPoint("TOPRIGHT", -8 - T.low - 8, -8)
-  bar.row, bar.six, bar.wide = {}, {}, BAR.W
+  bar.row, bar.six, bar.wide, bar.cols = {}, {}, BAR.W, 3
+  bar.count = U.Text(bar, T.title, T.head, false, true)  -- "9 of 13" on its own when the boss's name has a line
   for i, b in ipairs({ { "boss", "Post", postAll }, { "groups", "Set up groups", setUpNow },
       { "invite", "Invite missing", invite }, { "ask", "Ask tanks", function() askTanks(true) end }, { "ready", "Ready check", Ord.readyCheck }, { "stop", "Cancel pull" .. DOT .. "60", Ord.pullButton } }) do
     bar[b[1]] = button(bar, b[2], told(b[3]), { icon = i < 5 and b[1] or nil })
@@ -2746,39 +2746,29 @@ local function buildBar()
   for key, word in pairs({ boss = "Post", groups = "Groups", invite = "Invite", ask = "Ask tanks", ready = "Ready check", stop = "Cancel" }) do bar[key].word = word end
   bar.stop.tip = "Cancel pull"
   bar.line = U.Text(bar, T.small, T.text, true)
-  bar.line:SetPoint("LEFT", bar, "TOPLEFT", 10, -BAR.LINE - T.high / 2)
   if bar.line.SetMaxLines then bar.line:SetMaxLines(2) end
   bar.windows = U.Drop(button(bar, "Windows", function(self) U.Try(ns.Hub, "Windows", self) end))
-  bar.windows:SetPoint("TOPRIGHT", -10, -BAR.LINE)
-  for _, y in ipairs({ BAR.TANKS, BAR.OWN - 7, BAR.NOTES - 4 }) do
-    local rule = U.Line(bar, T.rule)
-    rule:SetPoint("TOPLEFT", 1, -y)
-    rule:SetPoint("TOPRIGHT", -1, -y)
-  end
+  bar.rules = { U.Line(bar, T.rule), U.Line(bar, T.rule), U.Line(bar, T.rule) }
   bar.tanks = U.Text(bar, T.body, T.label)
-  bar.tanks:SetPoint("LEFT", bar, "TOPLEFT", 10, -BAR.TANKS - 7 - T.high / 2)
   bar.tanks:SetText("Tanks")
   bar.places = {}
   bar.all = button(bar, "Review" .. DOT .. "99", told(function() R.OpenOrder() end))  -- as wide as it ever gets
   bar.all:SetText("All")
-  bar.all:SetPoint("TOPRIGHT", -10, -BAR.TANKS - 7)
   bar.state = U.Text(bar, T.small, T.why, true)
-  bar.state:SetPoint("LEFT", bar.tanks, "RIGHT", 8, 0)
   if bar.state.SetMaxLines then bar.state:SetMaxLines(2) end
   bar.mine = {}
   for i = 1, 4 do
     bar.mine[i] = text(bar)
-    bar.mine[i]:SetPoint("TOPLEFT", 10, -BAR.OWN - (i - 1) * 16)
   end
   bar.scroll = U.Scroll(bar)
-  bar.scroll:SetPoint("TOPLEFT", 10, -BAR.NOTES)
   bar.list = CreateFrame("Frame", nil, bar.scroll)
   bar.list:SetSize(1, 20)
   bar.scroll:SetScrollChild(bar.list)
   bar.says = text(bar.list, true, T.text)
   bar.says:SetPoint("TOPLEFT")
   bar.says:SetSpacing(3)
-  bar.grip = Ord.gripOf(bar)
+  Ord.grip(bar)
+  bar.built = true
 end
 
 function Ord.few(word, hex, list, counts)
@@ -2950,15 +2940,16 @@ function Ord.barTanks(s, boss)
     local places, class = Ord.placesOf(s, boss), Ord.classes(s)
     words, open_ = Ord.barState(s, boss, places)
     local n = math.max(#places, 2)
-    Ord.places(bar.places, bar, { who = Ord.who(places, Ord.tanks(s), class), on = boss.name, x = 10, y = -BAR.TANKS - 39, gap = T.gap,
-      width = (bar.wide - 20 - T.gap * (n - 1)) / n,
+    local per = bar.cols == 2 and 2 or nil
+    Ord.places(bar.places, bar, { who = Ord.who(places, Ord.tanks(s), class), on = boss.name, x = 10, y = -bar.lay.TANKS - 39, gap = T.gap,
+      per = per, width = per and Ord.column() or (bar.wide - 20 - T.gap * (n - 1)) / n,
       why = #boss.variants < 2 and "This boss has one tank" or nil,
       swap = told(function(i, j) Ord.setPlaces(s, boss, Ord.swapped(places, i, j)) end) })
   else
     for _, b in ipairs(bar.places) do b:Hide() end
   end
   local side = Ord.column()  -- Windows and All: one column wide, at the right
-  bar.state:SetWidth(bar.wide - 20 - side - T.gap - U.Width("Tanks", T.body) - 8)
+  bar.state:SetWidth(bar.wide - 20 - side - T.gap - (bar.cols == 3 and U.Width("Tanks", T.body) + 8 or 0))
   bar.state:SetText((words:gsub("^Order:", "order:")))
   bar.all.looks = open_ > 0 and T.alarm or T.button
   bar.all:SetText(open_ > 0 and "Review" .. DOT .. open_ or "All")
@@ -3001,8 +2992,8 @@ function Ord.say(b)
   if b.given then b:SetWidth(b.given) end
 end
 
--- the width of a third of the bar, or of what BAR.COLS makes of it
-function Ord.column() return (bar.wide - 20 - (BAR.COLS - 1) * T.gap) / BAR.COLS end
+-- the width of one column: a third of the bar, or a half
+function Ord.column() return (bar.wide - 20 - (bar.cols - 1) * T.gap) / bar.cols end
 
 -- what a button needs for its short words with a two-digit number, 5 beside them
 local function short(b)
@@ -3013,9 +3004,10 @@ local function short(b)
   return need + 10 + (b.picture and T.icon + 4 or 0)
 end
 
--- The bar is as wide as the grid needs for the short words, from the start, and never more than two lines of the long
--- words would make it: then the words are cut. The buttons share it in equal columns.
-function Ord.columns()
+-- how wide the bar is and in how many columns. titles, names: the top line and the boss's name, of every boss of the evening.
+-- First: 380, wider when the short words or the longest title need it, and then it stays that wide, so that no button moves away
+-- under the mouse. Long words that would want more than two lines of them are cut
+function Ord.width(titles, names)
   local old, most = BAR.W, 0
   for _, line in ipairs(bar.row) do
     local need = T.gap * (#line - 1)
@@ -3025,13 +3017,68 @@ function Ord.columns()
     end
     old = math.max(old, need + 20)
   end
-  bar.wide = math.max(bar.wide, math.min(old, BAR.COLS * most + (BAR.COLS - 1) * T.gap + 20))
+  local ends = bar.prev.need + bar.next.need + T.low + 40
+  local title, name = 0, 0
+  for _, words in ipairs(titles) do title = math.max(title, U.Width(words, T.title, true)) end
+  for _, words in ipairs(names) do name = math.max(name, U.Width(words, T.title, true)) end
+  local three = math.min(old, 3 * most + 2 * T.gap + 20)
+  local need3 = math.max(three, title + ends)
+  bar.need2 = math.max(BAR.LEASTW, 2 * most + T.gap + 20, name + 20)
+  bar.first = math.max(bar.first or BAR.W, three, title + ends)
+
+  local saved = SlowPatrolDB.raid.posSize
+  saved = type(saved) == "table" and type(saved.w) == "number" and saved or nil
+  local want = bar.sizing and bar.want
+  local wide, cols
+  if want then  -- dragged: the columns change at the two marks, and in between stay what they are
+    wide, cols = want[1], bar.cols
+    local down = math.max(BAR.DOWN, need3)
+    if cols == 3 and wide < down then cols = 2 elseif cols == 2 and wide >= down + BAR.BACK then cols = 3 end
+  else
+    wide, cols = saved and saved.w or bar.first, saved and saved.cols or 3
+    if cols == 3 and wide < need3 then cols = 2 end
+    bar.want = nil
+  end
+  local least = cols == 3 and need3 or bar.need2
+  bar.wide, bar.cols = math.max(least, math.min(wide, (U.Screen()))), cols
+  bar.sizer.o.first[1], bar.sizer.o.first[2] = bar.first, Ord.firstHigh()
+end
+
+-- every part at its place for bar.lay and bar.cols
+function Ord.place()
+  local at, two = bar.lay, bar.cols == 2
+  local function move(part, point, ...)
+    part:ClearAllPoints()
+    part:SetPoint(point, ...)
+  end
+  move(bar.count, "TOPLEFT", 10 + bar.prev.need + 8, -11)
+  if two then move(bar.title, "TOPLEFT", 10, -34) else move(bar.title, "TOPLEFT", 10 + bar.prev.need + 8, -11) end
+  if two then bar.count:Show() else bar.count:Hide() end
   local wide = Ord.column()
-  for i, b in ipairs(bar.six) do
-    b:SetPoint("TOPLEFT", 10 + (i - 1) % BAR.COLS * (wide + T.gap), -40 - math.floor((i - 1) / BAR.COLS) * (T.high + T.gap))
+  -- two columns read as drawing B: Post, Ask tanks / Groups, Invite / Ready check, Pull
+  for i, nr in ipairs(two and { 1, 4, 2, 3, 5, 6 } or { 1, 2, 3, 4, 5, 6 }) do
+    local b = bar.six[nr]
+    move(b, "TOPLEFT", 10 + (i - 1) % bar.cols * (wide + T.gap), -at.TOP - math.floor((i - 1) / bar.cols) * (T.high + T.gap))
     b.given = wide
     Ord.say(b)
   end
+  move(bar.line, "LEFT", bar, "TOPLEFT", 10, -at.LINE - T.high / 2)
+  move(bar.windows, "TOPRIGHT", -10, -at.LINE)
+  for i, y in ipairs({ at.TANKS, at.OWN - 7, at.NOTES - 4 }) do
+    move(bar.rules[i], "TOPLEFT", 1, -y)
+    bar.rules[i]:SetPoint("TOPRIGHT", -1, -y)
+  end
+  move(bar.tanks, "LEFT", bar, "TOPLEFT", 10, -at.TANKS - 7 - T.high / 2)
+  if two then
+    bar.tanks:Hide()
+    move(bar.state, "LEFT", bar, "TOPLEFT", 10, -at.TANKS - 7 - T.high / 2)
+  else
+    bar.tanks:Show()
+    move(bar.state, "LEFT", bar.tanks, "RIGHT", 8, 0)
+  end
+  move(bar.all, "TOPRIGHT", -10, -at.TANKS - 7)
+  for i, line in ipairs(bar.mine) do move(line, "TOPLEFT", 10, -at.OWN - (i - 1) * 16) end
+  move(bar.scroll, "TOPLEFT", 10, -at.NOTES)
 end
 
 local function paintBar()
@@ -3043,8 +3090,8 @@ local function paintBar()
   local s = yours()
   local boss, i, n
   if s then boss, i, n = current(s.raid) end
-  local function heading(at, name) return color(GREY, at .. " of " .. n) .. "  " .. name end
-  bar.title:SetText(boss and heading(i, boss.name) or "SlowPatrol")
+  local function counted(at) return color(GREY, at .. " of " .. n) end
+  local function heading(at, name) return counted(at) .. "  " .. name end
   able(bar.prev, not (boss and i > 1) and "This is the first boss" or nil)
   able(bar.next, not (boss and i < n) and "This is the last boss" or nil)
   able(bar.boss, reason("boss", s))
@@ -3064,13 +3111,19 @@ local function paintBar()
   able(bar.ready, not (inside or IsInGroup()) and "You are not in a group" or not inside and IsInRaid() and rank == 0 and "Only the raid leader or an assistant"
     or inFight() and "In a fight" or Ord.checking() and "A ready check is running"
     or not inside and type(DoReadyCheck) ~= "function" and "Not available in this game version" or nil)
-  -- 380 wide; wider only when its words need it, and then it stays that wide, so that no button moves away under the mouse
-  local ends = bar.prev.need + bar.next.need + T.low + 40
-  bar.wide = math.max(bar.wide, U.Width(bar.title:GetText(), T.title, true) + ends)
-  for at, name in ipairs(boss and orderOf(s.raid) or {}) do  -- the longest of the evening, from the start
-    bar.wide = math.max(bar.wide, U.Width(heading(at, name), T.title, true) + ends)
+  local titles, names, tanks = {}, {}, 2  -- of every boss of the evening, from the start
+  for at, name in ipairs(boss and orderOf(s.raid) or {}) do
+    titles[at], names[at] = heading(at, name), name
+    tanks = math.max(tanks, #Ord.placesOf(s, bossOf(s.raid, name)))
   end
-  Ord.columns()
+  local idle = "SlowPatrol"  -- written once: the Staging build counts it
+  if not boss then titles, names = { idle }, { idle } end
+  Ord.width(titles, names)
+  bar.lay = Ord.layout(bar.cols, math.ceil(tanks / 2))
+  Ord.least = bar.lay.LEAST
+  bar.count:SetText(boss and counted(i) or "")
+  bar.title:SetText(not boss and idle or bar.cols == 2 and boss.name or heading(i, boss.name))
+  Ord.place()
   local room = bar.wide - 20 - Ord.column() - T.gap
   bar.line:SetWidth(room)
   bar.line:SetText(Ord.barLine(s))
@@ -3088,6 +3141,10 @@ local function paintBar()
   for _, l in ipairs(over or {}) do notes[#notes + 1] = l end
   for _, l in ipairs(out and {} or says) do notes[#notes + 1] = l end
   local tall = R.Height()
+  if bar.sizing and bar.want then  -- the dragged height, never under the least; going back gives it again
+    local _, screen = U.Screen()
+    tall = math.max(bar.lay.LEAST, math.min(bar.want[2], math.max(bar.lay.LEAST, screen)))
+  end
   local wide = bar.wide - 20 - 18  -- the scroll bar
   local words = table.concat(notes, "\n")
   local moved = words ~= bar.says:GetText()
@@ -3097,13 +3154,17 @@ local function paintBar()
   bar.says:SetText("A\nA")
   local step = math.max(1, (bar.says:GetStringHeight() or 2 * one + 3) - one)  -- a line and the space under it
   bar.says:SetText(words)
-  local fits = math.max(1, math.floor((tall - BAR.NOTES - BAR.EDGE + step - one) / step))
+  local fits = math.max(1, math.floor((tall - bar.lay.NOTES - BAR.EDGE + step - one) / step))
   bar.scroll:SetSize(wide, fits * step - (step - one))  -- whole lines only
   bar.scroll.step = 2 * step
   bar.list:SetSize(wide, math.max(1, bar.says:GetStringHeight() or 0))
   if moved then bar.scroll.bar:SetValue(0) end
   if #notes > 0 then bar.says:Show() else bar.says:Hide() end
-  if not bar.sizing then bar:SetSize(bar.wide, tall) end
+  -- the scroll bar ends above the grip
+  bar.scroll.bar:ClearAllPoints()
+  bar.scroll.bar:SetPoint("TOPLEFT", bar.scroll, "TOPRIGHT", 2, 0)
+  bar.scroll.bar:SetHeight(math.max(1, tall - 30 - bar.lay.NOTES))
+  bar:SetSize(bar.wide, tall)
   paintOwn()
 end
 

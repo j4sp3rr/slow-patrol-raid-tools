@@ -1139,7 +1139,7 @@ local function general()
     list[#list + 1] = { name = "Boss bar height", choices = function()
       return { { "305" .. DOT .. "least", 305 }, { "356", 356 }, { "419", 419 }, { "486", 486 }, { "566", 566 }, { "646", 646 } }
     end, value = function() return try(Raid, "Height") end, set = function(v) try(Raid, "Height", v) end,
-      line = function() return "Or drag the lower edge of the Boss bar. The notes scroll in what is left." end }
+      line = function() return "Or drag the small squares of the Boss bar. The notes scroll in what is left." end }
   end
   local f = buildOptions(list)
   firstSizes(f, BELOW + 44 * #list)

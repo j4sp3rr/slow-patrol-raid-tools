@@ -409,7 +409,7 @@ local CHAPTERS = {
     { new = 6, words = "Is somebody in the wrong group? **Groups** turns amber. A ready check or a pull timer then warns you above the middle of your screen: one click stops the pull and moves everybody.",
       small = "Only you see that warning. **Pull 10s** on the bar starts a pull timer. While any timer runs it is **Cancel**.",
       at = "raidbar", show = examples, point = function() return U.Try(R(), "Part", "bar") end },
-    { new = 4, words = "The Boss bar is one panel: the boss, the buttons, the tanks, your own assignment and the notes. Drag its lower edge to set how tall it is; the notes scroll.",
+    { new = 4, words = "The Boss bar is one panel: the boss, the buttons, the tanks, your own assignment and the notes. Drag the small squares in its lower right corner to set its size; the notes scroll.",
       at = "raidbar", show = examples, point = function() return U.Try(R(), "Part", "bar") end },
     { new = 7, words = "At the bottom of the bar are the notes of this boss for you to call out, your own role first. **Windows** has **Notes**: In the bar, Own window, Off.",
       small = "The cross of the own window puts them back in the bar. Your assignments shows the notes for your own role.",
