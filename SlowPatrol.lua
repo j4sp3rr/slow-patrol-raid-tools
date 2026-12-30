@@ -756,16 +756,21 @@ local function settle()
     status2:ClearAllPoints()
     status2:SetPoint("TOPLEFT", T.pad, -top - 2)
     status2:SetWidth(wide - 2 * T.pad)
+    if at == "import" and not boxText then top = top + 46 end  -- "Last brought in": its place is kept for all three lines
     local under = z + T.high + 8 + (hubbed and 0 or 22)
     note:SetPoint("BOTTOMLEFT", T.pad, z + T.high + 6)
     -- the frame, and 8 inside it the text; the scroll bar is inside too. Above the buttons room for the line a Read may say
     boxScroll.frame:SetPoint("TOPLEFT", T.pad, -top - 20)
-    boxScroll.frame:SetPoint("BOTTOMRIGHT", -T.pad, under + (hubbed and 18 or 0))
+    -- under it the line that says what a press would do, two lines high whatever it says
+    ns.Paste.line:ClearAllPoints()
+    ns.Paste.line:SetPoint("BOTTOMLEFT", T.pad, under + (hubbed and 18 or 0))
+    ns.Paste.line:SetSize(wide - 2 * T.pad, 30)
+    boxScroll.frame:SetPoint("BOTTOMRIGHT", -T.pad, under + (hubbed and 18 or 0) + (boxText and 0 or 34))
     boxScroll:SetPoint("TOPLEFT", boxScroll.frame, "TOPLEFT", 8, -8)
     boxScroll:SetPoint("BOTTOMRIGHT", boxScroll.frame, "BOTTOMRIGHT", -26, 8)
     box:SetWidth(wide - 2 * T.pad - 34)
     bottomRight(backButton, T.pad, z)
-    local x = T.pad + backButton.need + T.gap
+    local x = at == "import" and T.pad or T.pad + backButton.need + T.gap
     if readButton:IsShown() then bottomRight(readButton, x, z) end
     if pasteButton and pasteButton:IsShown() then bottomRight(pasteButton, x, z) end
   elseif raid then
@@ -1066,7 +1071,8 @@ local function show(what)
   end
   set(info, what ~= "list")
   set(status2, what == "box" or mine and what == "list")
-  set(backButton, what == "box")
+  set(backButton, what == "box" and at ~= "import")
+  set(ns.Paste.line, what == "box" and not boxText)
   set(boxScroll, what == "box")
   set(boxScroll.frame, what == "box")
   for name, b in pairs(views) do U.Able(b, nil, name == view) end
@@ -1088,7 +1094,7 @@ local function showList()
   if not hubbed and Vote and U.Try(Vote, "Lead", U.Try(Vote, "Me")) == false then
     local officer = U.Try(Vote, "Officer", U.Try(Vote, "Me"))
     local words = "Recruit and Bosses are for raid leaders."
-    return showBox(not officer and "" or nil, officer and words .. " The website's text: press Ctrl+V, then Read." or words)
+    return showBox(not officer and "" or nil, officer and words .. " The website's text: press Ctrl+V, then Import." or words)
   end
   show(view == "raid" and "raid" or "list")
   paint()
@@ -1108,24 +1114,48 @@ function showBox(text, help, more, names)
   end
   body:Show()
   U.Unchoose()
-  if hubbed then U.Try(Hub, "Box", text and "Copy" or "Paste") end
-  U.Able(readButton, nil)
+  local import = at == "import" and not text
+  if hubbed and not import then U.Try(Hub, "Box", text and "Copy" or "Paste") end
   boxNames = names
   backButton:SetText((not hubbed and view ~= "raid" or at == "recruit") and "Back to the list" or "Back")
-  if text then readButton:Hide() else readButton:Show() end
+  if text then readButton:Hide() ns.Paste.line:Hide() else readButton:Show() ns.Paste.line:Show() end
   info:SetText(help)
-  status2:SetText(more or "")
+  status2:SetText(import and "Last brought in:\n" .. (U.Try(Hub, "Brought") or "") or more or "")
   show("box")
   boxText = text
   box:SetText(text or "")
   box:SetFocus()
   box:HighlightText()
   boxScroll.frame.paint()
+  if not text then ns.Paste.shown() end
   if hubbed then settle() end
   say("")
 end
 
-local function paste() showBox(nil, "Press Ctrl+V, then Read.") end
+local function paste() showBox(nil, "Press Ctrl+V, then Import.") end
+
+-- the line under the box says what a press would do; the button is grey until there is something to bring in
+function ns.Paste.shown()
+  local ok, words = ns.Paste.Judge(box:GetText())
+  ns.Paste.line:SetText(words)
+  U.Ink(ns.Paste.line, words:find("^Comes in") and T.label or T.amber)
+  U.Able(readButton, not ok and true or nil)
+  return ok
+end
+
+function ns.Paste.soon()  -- once, when the text has settled: a long one comes in many pieces
+  ns.Paste.turn = (ns.Paste.turn or 0) + 1
+  local mine = ns.Paste.turn
+  U.Able(readButton, true)
+  C_Timer.After(0.3, function()
+    if mine == ns.Paste.turn and not boxText and showing == "box" then ns.Paste.shown() end
+  end)
+end
+
+-- the page Import: the box itself, what to paste above it and when something last came
+function ns.Paste.page()
+  showBox(nil, "Copy for the addon on the website, then press Ctrl+V here: raid groups and boss notes, loot prices and points, gear checks and open places.")
+end
 
 local function copyNames()
   local out = Text.Export(shownPlayers())
@@ -1137,12 +1167,16 @@ end
 local function readPaste()
   if ns.practice then return say("Stop practice first: a paste goes into your real groups and points") end
   if refusedInTour("the pasted text would be read") then return end
+  if not ns.Paste.shown() then return end  -- before anything is read: a new list of raid leaders draws the page anew, box empty
   local pasted, lootRead = box:GetText(), nil
   if Vote then  -- takes the loot part out; an old text is left as it is
     local read, rest = U.Try(Vote, "Paste", pasted)
     lootRead, pasted = read, rest or pasted
   end
   if lootRead and hubbed then U.Try(Hub, "Again") end  -- a new list of raid leaders: pages come and go at once
+  local function stay()  -- nothing to move to: the page Import is empty again, with the new time
+    if at == "import" then ns.Paste.page() else back() end
+  end
   local function to(page)  -- to the page the text is about, where this player has it
     if hubbed then U.Try(Hub, "Open", page) else showList() end  -- anew: the loot part may just have made you a raid leader
   end
@@ -1150,7 +1184,7 @@ local function readPaste()
   if Vote and U.Try(Vote, "Lead", U.Try(Vote, "Me")) == false then
     local results, weights_ = Text.Split(pasted)
     if (Raid and Raid.Parse(pasted)) or results or weights_ then
-      back()
+      stay()
       return say("Groups and scores not kept: the website does not mark you Raid leader" .. (lootRead and ". " .. lootRead or ""))
     end
   end
@@ -1163,7 +1197,7 @@ local function readPaste()
   local resultText, weightText = Text.Split(pasted)
   if not (resultText or weightText) then
     if not lootRead then return say("Not read: copy the text with the website's button first") end
-    back()
+    stay()
     return say(lootRead)
   end
   local done, bad = {}, 0
@@ -1426,7 +1460,10 @@ local function build()
   box:SetAutoFocus(false)
   U.Font(box, T.body)
   U.Ink(box, T.white)
-  U.On(box, "OnEscapePressed", function(self) self:ClearFocus() back() end)  -- the next one closes the window
+  U.On(box, "OnEscapePressed", function(self)  -- the next one closes the window
+    self:ClearFocus()
+    if at ~= "import" then back() end
+  end)
   local hint = U.Text(box, T.body, T.label)  -- where the cursor will stand
   hint:SetPoint("TOPLEFT")
   hint:SetText("Click here, then press Ctrl+V")
@@ -1442,6 +1479,7 @@ local function build()
       self:SetText(boxText)
       self:HighlightText()
     end
+    if not boxText then ns.Paste.soon() end
   end)
   boxScroll:SetScrollChild(box)
   -- the box is only as high as its lines: a click anywhere in its area puts the cursor back, on a copy text with it selected
@@ -1457,7 +1495,8 @@ local function build()
   info = U.Text(body, T.body, T.white, true)
   status2 = U.Text(body, T.small, T.grey, true)
   note = U.Text(body, T.body, T.white)
-  readButton = U.Button(body, "Read", readPaste)
+  readButton = U.Button(body, "Import", readPaste)
+  ns.Paste.line = U.Text(body, T.small, T.amber, true)
   backButton = U.Button(body, "Back to the list", back)
   status2:Hide()
   backButton:Hide()
@@ -1467,7 +1506,10 @@ local function build()
     page = function(what)
       at, boxText = what, nil
       say("")
-      if what == "recruit" then
+      if what == "import" then
+        body:Show()
+        return ns.Paste.page()
+      elseif what == "recruit" then
         if not recruit then buildRecruit() end
         view = lastView
         readSearch()
@@ -1481,7 +1523,6 @@ local function build()
       showList()
       if what == "recruit" then unmatched(raidChoice()) end
     end,
-    paste = paste,
     least = recruitWidth,
     size = function(words) SlashCmdList.SLOWPATROL("scale " .. words) end,
     face = function(words) SlashCmdList.SLOWPATROL("font " .. words) end,

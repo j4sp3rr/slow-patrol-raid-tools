@@ -1256,7 +1256,7 @@ end
 
 -- why a button cannot work now, or nil. s: look_at() of your own raid
 local function reason(kind, s, one)  -- one: only about the boss the bar is on
-  if not data then return "Paste the website's groups first" end
+  if not data then return "Import the website's groups first" end
   if not s then return "Choose your raid first, " .. (hub and "on the Bosses page" or "in the Raid night view") end
   if inside then return kind == "invite" and #s.here.missing == 0 and "Nobody is missing" or nil end  -- as for a raid leader
   if inFight() then return "In a fight" end
@@ -2321,7 +2321,7 @@ function R.OpenOrder()
   if tk.ask and tk.me and not tk.ask.mine and (myRank() == 0 or Ord.notLead()) then return Ord.openOrder("tank") end
   if mine() then return Ord.openOrder("lead") end
   if tk.ask and tk.me then return Ord.openOrder("tank") end
-  print("SlowPatrol: paste the website's groups first")
+  print("SlowPatrol: import the website's groups first")
 end
 
 function R.OrderShown() return tk.open and orderWin and orderWin:IsShown() and true or false end
@@ -2783,7 +2783,7 @@ function Ord.barLine(s, counts)
   if barText then return barText end
   local check = Ord.checking() and Ord.readyLine()
   if check then return check end
-  if not data then return "Paste the website's groups" .. (counts and "" or " in the window") .. ": Groups, Copy for the addon" end
+  if not data then return "Import the website's groups" .. (counts and "" or " in the window") .. ": Groups, Copy for the addon" end
   if not s then return "Which raid is yours? Choose it " .. (hub and "on the Bosses page" or "in the Raid night view") end
   if s.hidden > 0 then return SOME end
   local text = ("%d of %d here"):format(#s.here.here - #s.here.offline, #s.raid.players)
@@ -2958,7 +2958,7 @@ function Ord.barTanks(s, boss)
   bar.all:SetText(open_ > 0 and "Review" .. DOT .. open_ or "All")
   bar.all:SetWidth(side)
   bar.windows:SetWidth(side)
-  able(bar.all, Ord.busy() and (open_ > 0 and "In a fight: review after it" or "In a fight") or not s and "Paste the website's groups first" or nil, open_ > 0)
+  able(bar.all, Ord.busy() and (open_ > 0 and "In a fight: review after it" or "In a fight") or not s and "Import the website's groups first" or nil, open_ > 0)
 end
 
 -- the game's own ready check; the addon's reactions to one stay as they are and follow this button too
@@ -3234,7 +3234,7 @@ local function tonight()
 end
 
 function Ord.noOrders()
-  if not data or not mine() then return "Paste the website's groups first" end
+  if not data or not mine() then return "Import the website's groups first" end
   if data.type == "onyxia" then return "Not for Onyxia" end
   local _, n = R.Export(db.tanks[data.type] or {}, data.type, tonight(), function() return "" end)
   return n == 0 and "No tank order is saved for tonight's tanks" or nil
@@ -3642,7 +3642,7 @@ function R.PaintPane(wide)
   for _, b in ipairs(page.places) do b:Hide() end
   for _, x in ipairs({ page.order, page.site, page.state }) do x:Hide() end
   if not data then
-    row("", "Nothing pasted yet. On the website: Groups, Copy for the addon. Then Paste and Read here.", 0)
+    row("", "Nothing pasted yet. On the website: Groups, Copy for the addon. Then Import in the menu and Ctrl+V here.", 0)
   elseif not at then
     title:SetText("Which raid is yours?")
     sub:SetText(me() and "your character is in neither" or "your name is " .. UNREADABLE)
@@ -3810,6 +3810,8 @@ function R.Read(text, from)
 end
 
 R.Title = told(function() Ord.relead() return data and data.title end)
+-- when the website made the groups that are here; nil: there are none
+function R.Made() return db and db.text and (db.stamp and db.stamp.made or data and data.made) or nil end
 function R.BroughtAt() return db and db.text and db.stamp and db.stamp.pasted end  -- Options, Import
 
 -- for the tour (LootTest.lua): "bar" the Boss bar while it shows, "own" true while your own job's window shows

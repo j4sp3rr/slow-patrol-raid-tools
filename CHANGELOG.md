@@ -4,7 +4,8 @@
 - The pages are Overview (was Tonight), Loot, Bosses, Recruit, Tutorial (was Learn; `/sp tutorial`), Options and Import
 - Options is one page, its parts in a row at the top
 - The Boss bar has the same corner grip as the other windows: drag it wider, thinner (two columns) or taller
-- The page Addon is gone: `/sp check` says what your game lacks, the Paste button stands at the top and in the new menu entry Import, below Options, which also says what was brought in and when; `/sp learn` is now `/sp tutorial`
+- The page Addon is gone: `/sp check` says what your game lacks; `/sp learn` is now `/sp tutorial`
+- New menu entry Import, below Options: the box for the website's text is on the page, press Ctrl+V. **Import** lights up for a valid text, and a line under the box says what comes in or what is wrong. It also says what was brought in and when. The button Paste from the website is gone
 
 **Is everybody up to date?**
 - A pop-up says when a newer version is out, with the address to get it (`/sp update` shows it again)

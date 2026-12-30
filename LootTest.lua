@@ -401,7 +401,7 @@ local CHAPTERS = {
       small = "Try them: what you change in the tour is back afterwards.", at = "votes", point = hub("votes") },
   } },
   { key = "lead", name = "Leading a raid", course = "lead", v = 8, steps = {
-    { words = "Before the raid: on the website open Groups and press Copy for the addon. Paste it here: that fills Bosses with tonight's groups and assignments.",
+    { words = "Before the raid: on the website open Groups and press Copy for the addon. Then press **Import** in the menu and Ctrl+V: that fills Bosses with tonight's groups and assignments.",
       small = "When the website marks raid leaders, only they have Bosses, Recruit and the Boss bar. An alt counts when the website knows it.",
       at = "main", point = hub("paste") },
     { new = 5, words = "**Bosses** has the boss list. Pick the boss; **Post** tells everybody their assignment, and the buffs the first time. **Set up groups** moves people to their groups. Both need raid leader or assistant.",
@@ -428,7 +428,7 @@ local CHAPTERS = {
     { new = 8, words = "**Recruit** finds pugs. Pick the zone in the list at the right, then press **1 Search**: single players who listed themselves show up, best for the open places first.",
       small = "Pretend: no search goes out.",
       at = "recruit", show = recruits(false), point = main("search"), done = function() return U.Try(ns.Main, "Searched") end },
-    { new = 8, words = "**2 Copy names**, paste them in the website's Pug helper, then **3 Paste answer** with what it gives back: their gear and fit show in the list.",
+    { new = 8, words = "**2 Copy names**, paste them in the website's Pug helper, then **3 Paste answer**, Ctrl+V and Import, with what it gives back: their gear and fit show in the list.",
       small = "Every zone keeps its pasted text and its own search results. When the text holds two raids, the list above the zone picks Raid 1 or Raid 2.",
       at = "recruit", show = recruits(true), point = main("names") },
     { new = 2, words = "**Invite** or **Whisper** per row; Whisper sends the text under the list. The tabs **Whispers** and **Raid** show who wrote you and who is with you.",

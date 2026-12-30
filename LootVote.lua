@@ -136,8 +136,9 @@ function V.SecsField(parent, changed)
 end
 
 -- the list of raid leaders names its guild: it counts for a character whose guild the game calls that
-local function ourList()
-  local want = db.settings and db.settings.leadGuild
+local function ourList(s)
+  s = s or db.settings
+  local want = s and s.leadGuild
   if not (want and V.InGuild() and type(GetGuildInfo) == "function") then return false end
   local name = main.plain((GetGuildInfo("player")))
   return name ~= nil and name:lower() == want:lower()
@@ -1940,6 +1941,27 @@ function V.ToggleStandings()
 end
 
 -- ---------------------------------------------------------------- the website's text
+
+-- what V.Paste would do with a text, without doing it: nothing is saved, sent or stopped.
+-- -> nil and the text when it holds no loot part, else what it is, and the rest of the text
+function V.Preview(text)
+  local loot, rest = L.Cut(text)
+  if not loot or not db then return nil, text end
+  if not V.InGuild() then return { noguild = true }, rest end
+  local set, entries, bad = readText(loot)
+  local older = set.v < version()
+  -- which list of raid leaders would stand afterwards, by the same rule as a paste
+  local into, other = older and db.settings or set, older and set or db.settings
+  local after = {}
+  for k, v in pairs(into or {}) do after[k] = v end
+  keepLeads(after, other)
+  local lead
+  if after.leads and next(after.leads) and ourList(after) then
+    local me = V.Me()
+    lead = (after.leads[me] or after.leads[L.Person(after.alts or {}, me)]) and true or false
+  end
+  return { older = older, bad = bad, lead = lead, empty = #(set.lines or {}) == 0 and #entries == 0 }, rest
+end
 
 -- takes the loot part out of a paste. -> what was read (nil when it held none), and the rest of the text
 function V.Paste(text)

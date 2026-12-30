@@ -2283,7 +2283,7 @@ function M.Draw()
         local who = {}
         for i, p in ipairs(dd.need) do who[i] = p.name end
         said[#said + 1] = { 3.5, "! Waiting for a roll from " .. table.concat(who, ", ") }
-      elseif x.vote.recipe and not db.crafters then said[#said + 1] = { 3.7, "No guild crafters read: paste the website's text." }
+      elseif x.vote.recipe and not db.crafters then said[#said + 1] = { 3.7, "No guild crafters read: import the website's text." }
       end
       if w then
         local tier = L.Tier(x.vote.tiers, w.tier)

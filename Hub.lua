@@ -281,7 +281,7 @@ local V, M, N, Hand, Pick, Test, Raid = ns.LootVote, ns.LootMaster, ns.LootNight
 local WIDE, TALL, SIDE, HEAD, NOTES = 1010, 600, 160, 91, 42
 local LEFT, HIGH = SIDE + 1, TALL - HEAD - NOTES  -- where a page starts, how high it is
 
-local win, shell, chrome, sub, pasteButton, reason
+local win, shell, chrome, sub, reason
 local frames, painters = {}, {}
 local nav, barButtons, role = {}, {}, {}
 local tabs, tabLine, tabButtons = nil, nil, {}  -- the row of parts on the page of Options
@@ -621,7 +621,7 @@ local function factLines(c, f)
       put(NOTLOADED)
     end
     if lead then
-      put(f.boss and join(f.nr .. " of " .. f.bosses, f.boss) or "Paste the website's groups first", f.next and "Next: " .. f.next)
+      put(f.boss and join(f.nr .. " of " .. f.bosses, f.boss) or "Import the website's groups first", f.next and "Next: " .. f.next)
     else
       put(f.own and f.own.boss or none, not f.own and later or "")
     end
@@ -1151,18 +1151,8 @@ local function brought()
   return #out > 0 and table.concat(out, "\n") or "Nothing brought in yet."
 end
 
--- the page Import: what the website's text holds, the button, and when it last came
-local function buildImport()
-  local f = frame()
-  local room = content - 2 * T.pad
-  text(f, T.body, T.white, T.pad, 10, room, true):SetText(
-    "Copy for the addon on the website, then paste it here: raid groups and boss notes, loot prices and points, gear checks and open places.")
-  f.paste = U.Button(f, "Paste from the website", function() shell.paste() end)
-  f.paste:SetPoint("TOPLEFT", T.pad, -54)
-  text(f, T.body, T.label, T.pad, 98, room):SetText("Last brought in")
-  f.last = text(f, T.small, T.why, T.pad, 118, room, true)
-  return f
-end
+-- the page Import itself is the paste box of SlowPatrol.lua
+function H.Brought() return brought() end
 
 local function voteOptions()
   local function both(on, off) return function() return { { on, true }, { off, false } } end end
@@ -1311,11 +1301,10 @@ end
 -- ---------------------------------------------------------------- pages
 
 local BUILD = { tonight = buildTonight, loot = buildLoot, general = general, votes = voteOptions, job = jobOptions,
-  loottonight = buildLootTonight, learn = buildLearn, import = buildImport }
+  loottonight = buildLootTonight, learn = buildLearn }
 painters = { tonight = paintTonight, loot = paintLoot, general = paintOptions, votes = paintOptions, job = paintOptions,
   learn = paintLearn,
-  loottonight = function(f) if f.form then f.form:paint() end end,
-  import = function(f) f.last:SetText(brought()) end }
+  loottonight = function(f) if f.form then f.form:paint() end end }
 
 -- the grey controls of the open page, for the line under it
 local function greys()
@@ -1473,7 +1462,8 @@ function H.Go(key, force)
     key = current and listed(current) and current or PART[current or key] and "general" or "tonight"
   end
   if role.listed and not role.lead and (key == "bosses" or key == "recruit") then key = "tonight" end  -- not by a command either
-  if not (BUILD[key] or key == "recruit" or key == "bosses") then key = "tonight" end  -- a page that is gone
+  local part = key == "recruit" or key == "bosses" or key == "import"  -- SlowPatrol.lua draws these
+  if not (BUILD[key] or part) then key = "tonight" end  -- a page that is gone
   current, boxed, note = key, nil, nil
   if not (V and V.testing) then
     db().last = key
@@ -1481,7 +1471,7 @@ function H.Go(key, force)
   end
   U.Unchoose()
   hideAll()
-  if key == "recruit" or key == "bosses" then
+  if part then
     shell.page(key)
   else
     shell.page(nil)
@@ -1519,7 +1509,6 @@ local function lay()
     y = y + 29
     b:Show()
   end
-  if role.lead or role.officer then pasteButton:Show() else pasteButton:Hide() end
   local x = T.pad
   for _, b in pairs(tabButtons) do
     b.listed = false
@@ -1598,7 +1587,7 @@ function H.Part(what)
   if what == "bar" then return shownOf(barButtons, H.Bar(role)) end
   if what == "pages" then return shownOf(nav, H.Pages(role)) end
   if what == "parts" then return shownOf(tabButtons, H.Parts(role)) end
-  if what == "paste" then return { pasteButton }, win end
+  if what == "paste" then return { nav.import }, win end
   if what == "grip" then return { win.sizer }, win end
   local kind, key = what:match("^(%a+):(%a+)$")
   if kind == "bar" then return shownOf(barButtons, { { key = key } }) end
@@ -1636,8 +1625,6 @@ function H.Build(window, parts)
   tabs:SetAllPoints()
   tabs:Hide()
   tabLine = U.Solid(tabs, T.accent, "OVERLAY")
-  pasteButton = U.Button(chrome, "Paste from the website", function() shell.paste() end)
-  pasteButton:SetPoint("TOPRIGHT", win, "TOPRIGHT", -40, -8)
   local label = U.Text(chrome, T.small, T.label)
   label:SetPoint("TOPLEFT", win, "TOPLEFT", T.pad, -56)
   label:SetText("Windows")
