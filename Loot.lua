@@ -27,6 +27,10 @@ function L.RecipeTiers(recipe)
   return { { key = "need", label = "Need", pct = 100, mode = (recipe or L.RECIPE).by == "priority" and "priority" or "roll" } }
 end
 
+-- what nobody can wear: one answer besides Pass, the highest roll wins, no GP
+function L.RollTiers() return { { key = "roll", label = "Roll", pct = 0, mode = "roll" } } end
+function L.Sole(key) return key == "need" or key == "roll" end  -- the one answer of a recipe or of such an item: 1-100, main spec to a pug
+
 -- "never" | "always" | nil: the officers' rule that wins for this item and class. it: {id, class, sub, loc}.
 -- The item beats its type or profession, that beats the slot; then named classes beat everybody; then "never" wins
 local DEPTH = { item = 1, type = 2, recipe = 2, slot = 3 }
@@ -330,7 +334,7 @@ function L.Roll(v, name, result, lo, hi, pug)
   local tier = r and r.tier and L.Tier(v.tiers, r.tier)
   if r and r.roll then
     -- a 1-99 roll that no longer fits (a pug now rolls main spec, or a raider was moved to a priority tier) is replaced
-    if not (r.range == 99 and hi == 100 and (r.pug or tier and (tier.mode == "priority" or tier.key == "need"))) then
+    if not (r.range == 99 and hi == 100 and (r.pug or tier and (tier.mode == "priority" or L.Sole(tier.key)))) then
       -- a tie: the first roll stands, the new one only orders those who were equal
       if hi ~= r.range or not v.want[name] or #(r.again or {}) >= v.want[name] then return false end
       r.again = r.again or {}
@@ -339,7 +343,7 @@ function L.Roll(v, name, result, lo, hi, pug)
     end
     r.again = nil
   end
-  if tier and (tier.mode == "priority" or tier.key == "need") and hi ~= 100 then return false end
+  if tier and (tier.mode == "priority" or L.Sole(tier.key)) and hi ~= 100 then return false end
   r = row(v, name)
   r.roll, r.range = result, hi
   if pug then r.pug, r.tier = true, hi == 100 and "ms" or "os" end
@@ -432,7 +436,7 @@ function L.Decide(v, rows)
       out.blocked = out.blocked or r.name
     elseif r.tier ~= "pass" then
       r.mode = L.Tier(v.tiers, r.tier).mode
-      r.main = r.mode == "priority" or r.tier == "need"  -- the answer to a recipe counts as main spec against a pug
+      r.main = r.mode == "priority" or L.Sole(r.tier)  -- the answer to a recipe counts as main spec against a pug
       guild[#guild + 1] = r
     end
   end

@@ -362,6 +362,7 @@ end
 -- the price and tiers the settings say for this item today
 local function mine(item)
   local set, recipe = V.Settings(), V.Recipe(item)
+  if V.RollOnly(item) then return 0, L.RollTiers() end
   local full = recipe and set.recipe.gp or not recipe and L.Price(set, item, V.EquipLoc(item)) or nil
   return full, recipe and L.RecipeTiers(set.recipe) or set.tiers
 end
@@ -584,11 +585,17 @@ function M.Put(link, price, name, secs, held)
   local set = V.Settings()
   secs = secs or share(1)
   local recipe = V.Recipe(item)  -- a recipe: Need or Pass, at the price of the website's recipe line
-  local full = price or recipe and set.recipe.gp or not recipe and L.Price(set, item, V.EquipLoc(item)) or nil
+  local roll = V.RollOnly(item)  -- Roll or Pass: the checkbox of Raid control decides, not a typed price
+  if roll and price then
+    say(name .. " is Roll or Pass: the price is not used. To vote by points, untick Roll or Pass in Raid control.")
+    price = nil
+  end
+  local full = roll and 0 or price or recipe and set.recipe.gp or not recipe and L.Price(set, item, V.EquipLoc(item)) or nil
   if not full then return say("no price known for " .. name .. ": /sp loot <item> <GP>") end
   db.seq = (db.seq or 0) + 1
   local v = fill(L.NewVote({ id = (V.Now() % 1000000) .. "." .. db.seq, item = item, name = name, price = full, fixed = price,
-    tiers = recipe and L.RecipeTiers(set.recipe) or set.tiers, secs = secs, ends = GetTime() + secs, till = V.Now() + secs, asked = {},
+    tiers = roll and L.RollTiers() or recipe and L.RecipeTiers(set.recipe) or set.tiers, secs = secs, ends = GetTime() + secs,
+    till = V.Now() + secs, asked = {},
     addon = {}, night = today() }))
   v.opened = V.Now()  -- v.till moves with every announcement, this does not
   if tooLong(v, "not put up") then return end
@@ -1055,6 +1062,7 @@ function M.Change(id, what, why, who, tierKey)
     who = who or e.who
     local set, tier, full = V.Settings(), nil, nil
     if tierKey == "need" then tier, full = L.RecipeTiers(set.recipe)[1], set.recipe.gp
+    elseif tierKey == "roll" then tier, full = L.RollTiers()[1], 0
     else tier, full = L.Tier(set.tiers, tierKey), fullPrice(e, who) end
     if not tier or not full then return say("no price known for this item: undo it and put it up again") end
     new = { kind = "gp", who = who, gp = L.Cost(full, tier.pct), item = e.item, name = e.name, tier = tier.key, why = why, ref = e.id,
@@ -1152,8 +1160,11 @@ function M.GiveDirect(anchor, item, link, price, done)
   item = tonumber(item) or idOf(link)
   local name = link and link:match("%[(.-)%]") or V.ItemName(item)
   local recipe = V.Recipe(item)
-  local function full() return price or recipe and V.Settings().recipe.gp or not recipe and L.Price(V.Settings(), item, V.EquipLoc(item)) or nil end
-  local function tiers() return recipe and L.RecipeTiers(V.Settings().recipe) or V.Settings().tiers end
+  local roll = V.RollOnly(item)
+  local function full()
+    return roll and 0 or price or recipe and V.Settings().recipe.gp or not recipe and L.Price(V.Settings(), item, V.EquipLoc(item)) or nil
+  end
+  local function tiers() return roll and L.RollTiers() or recipe and L.RecipeTiers(V.Settings().recipe) or V.Settings().tiers end
   local function give(who, tier, why)
     if not may() then return end  -- a fight may have started while the list was open
     local e, gp = { kind = "gp", who = who, item = item, name = name, why = why, night = today() }, nil
@@ -1182,7 +1193,7 @@ end
 local function word(tiers, key)
   local t = L.Tier(tiers, key)
   return t and t.label or key == "pass" and "Pass" or key == "ms" and "main spec" or key == "os" and "off spec"
-    or key == "need" and "Recipe" or key == "ms_roll" and "main spec roll" or key == "os_roll" and "off spec roll" or key or ""
+    or key == "need" and "Recipe" or key == "roll" and "Roll" or key == "ms_roll" and "main spec roll" or key == "os_roll" and "off spec roll" or key or ""
 end
 
 -- key, heading, x, width; lx, lwide: where it stands when the column List (wish lists) is drawn too, which has no other place
@@ -1292,6 +1303,7 @@ end
 M.Unwanted = unwanted
 
 local function known(item)
+  if V.RollOnly(item) then return 0 end
   local recipe = V.Recipe(item)
   if recipe then return V.Settings().recipe.gp end
   return L.Price(V.Settings(), item, V.EquipLoc(item))
@@ -1409,7 +1421,7 @@ end
 
 -- what the two fields hold for a line, or what they would
 local function fields(x)
-  local price = x.vote and x.vote.price or known(x.item)
+  local price = not V.RollOnly(x.item) and x.vote and x.vote.price > 0 and x.vote.price or known(x.item)
   return { price = price and tostring(price) or "", secs = tostring(share(1)) }
 end
 
@@ -1428,7 +1440,7 @@ end
 local function putUp(x, all)
   keep()
   local t, price, secs = typed[x.key] or {}, nil, nil
-  if t.price then
+  if t.price and not V.RollOnly(x.item) then
     price = tonumber(t.price:match("^%s*(%d+)%s*$"))
     if not price then chosen = x.key return warn("! Type a price in GP") end
     if price == known(x.item) then price = nil end  -- unchanged: a hunter still pays the hunter's price
@@ -1875,7 +1887,7 @@ local function paintRequest(v, top)
   showAll({ win.ask, win.addIt, win.decline }, name and true or false)
   if not name then return false end
   win.addIt.vote, win.addIt.target, win.decline.vote, win.decline.target = v, name, v, name
-  win.addIt:SetText(v.tiers[1].key == "need" and "Add as Need" or "Add")
+  win.addIt:SetText(L.Sole(v.tiers[1].key) and "Add as " .. v.tiers[1].label or "Add")
   local x = WIDE - T.pad - win.decline.need
   at(win.decline, x, top)
   x = x - T.gap - win.addIt.need
@@ -1915,7 +1927,7 @@ local function paintItem(x, notes)
   if typing or not x or x.kind ~= "bags" then win.price.holder:Hide() win.secs.holder:Hide() end
   local hide = { win.head, win.sentence, win.priceL, win.gpL, win.secsL, win.sL, win.warning,
     win.label, win.scroll2, win.footer, win.pickElse, win.ask, win.addIt, win.takeOff, win.decline, win.left_out, win.everybody,
-    win.voting.track, win.voting.fill, win.voting.time, win.voting.count, win.listFoot }
+    win.voting.track, win.voting.fill, win.voting.time, win.voting.count, win.listFoot, win.roll }
   showAll(hide, false)
   showAll(win.acts, false)
   showAll(win.heads, false)
@@ -1961,6 +1973,15 @@ local function paintItem(x, notes)
     set(win.secsL, "Vote time", T.pad + 146, top + 5)
     at(win.secs.holder, T.pad + 218, top)
     set(win.sL, "s", T.pad + 280, top + 5)
+    local roll = V.RollOnly(x.item)
+    if not V.Recipe(x.item) then
+      at(win.roll, T.pad + 312, top)
+      win.roll.item, win.roll.checked = x.item, roll
+      show(win.roll.mark, roll)
+      win.roll:Show()
+    end
+    win.price:SetEnabled(not roll)  -- it has no say then: it shows the 0 it will be
+    U.Ink(win.price, roll and T.why or T.white)
     local why = locked or V.Lacks("put")
     local acts = { { x.given and "Up again" or "Put up", why, not why, function() putUp(x) end },
       { "Give to...", locked, false, function(b) give(x, b) end } }
@@ -2015,7 +2036,7 @@ local function paintItem(x, notes)
       top = top + 30
     end
     local lists = U.Try(V, "Lists")
-    local drops = x.kind == "closed" and not v.recipe and ns.Wish ~= nil
+    local drops = x.kind == "closed" and not L.Sole(v.tiers[1].key) and ns.Wish ~= nil
     listed = drops and (lists ~= nil or v.wish ~= nil or U.Try(V, "MyWish") ~= nil)
     columns(WIDE - 520)
     if x.kind == "closed" then
@@ -2100,7 +2121,7 @@ local function changeOptions(e, back)
   local again = e.night == today() and e.item and { "Vote again", "again" }
   if not back then
     out = { { "Undo", "undo" }, { "Give to...", "give" } }
-    if not (e.pug or e.tier == "need") then out[#out + 1] = { "Other answer", "tier" } end
+    if not (e.pug or L.Sole(e.tier)) then out[#out + 1] = { "Other answer", "tier" } end
     out[#out + 1] = { "To disenchanter", "de" }
   end
   if again then out[#out + 1] = again end
@@ -2110,14 +2131,14 @@ end
 local function change(self)
   if self.row then return V.hand.Back(self.row) end
   local e, back = self.entry, self.back
-  local id, recipe = e.id, e.tier == "need"
+  local id, sole = e.id, L.Sole(e.tier) and e.tier
   M.Choose(self, changeOptions(e, back), function(what)
     if what == "undo" then
       chooseReason(self, function(why) M.Change(id, "undo", why) end)
     elseif what == "give" then
       M.Choose(self, names(), function(who)
         if isPug(who) then return chooseReason(self, function(why) M.Change(id, "give", why, who) end) end
-        if recipe then return chooseReason(self, function(why) M.Change(id, "give", why, who, "need") end) end
+        if sole then return chooseReason(self, function(why) M.Change(id, "give", why, who, sole) end) end
         M.Choose(self, tierOptions(V.Settings().tiers), function(tier)
           chooseReason(self, function(why) M.Change(id, "give", why, who, tier) end)
         end)
@@ -2512,7 +2533,32 @@ local function build()
     U.On(f, "OnEscapePressed", function(self) self:ClearFocus() end)
   end
   U.On(win.price, "OnTabPressed", function() win.secs:SetFocus() end)
-  U.On(win.secs, "OnTabPressed", function() win.price:SetFocus() end)
+  U.On(win.secs, "OnTabPressed", function() if not win.roll.checked then win.price:SetFocus() end end)
+  -- a checkbox: a box that is filled when ticked, and its words; the whole of it takes the click
+  local box_ = CreateFrame("Button", nil, now)
+  box_.usable = true
+  box_.label = U.Text(box_, T.body, T.white)
+  box_.label:SetPoint("LEFT", 24, 0)
+  box_:SetFontString(box_.label)
+  box_:SetText("Roll or Pass")
+  box_:SetSize(24 + math.ceil(U.Width("Roll or Pass", T.body)), 26)
+  local edge = U.Solid(box_, T.fieldEdge, "BORDER")
+  edge:SetSize(18, 18)
+  edge:SetPoint("LEFT", 0, 0)
+  local ground = U.Solid(box_, T.field, "ARTWORK")
+  ground:SetSize(16, 16)
+  ground:SetPoint("LEFT", 1, 0)
+  box_.mark = U.Solid(box_, T.accent, "OVERLAY")
+  box_.mark:SetSize(10, 10)
+  box_.mark:SetPoint("LEFT", 4, 0)
+  U.On(box_, "OnClick", function(self)
+    keep()
+    if typed[win.of] then typed[win.of].price = nil end  -- what stood in the price field belonged to the other kind
+    V.MarkRoll(self.item, not self.checked)
+    win.of = nil  -- the fields are filled anew
+    M.Draw()
+  end)
+  win.roll = box_
   U.On(win.field, "OnEnterPressed", function() M.PutField() end)
   U.On(win.field, "OnEscapePressed", function(self) self:ClearFocus() end)
   win.warning = U.Text(now, T.small, T.amber)
@@ -2574,7 +2620,7 @@ local function build()
   win.ask:SetHeight(17)
   win.addIt = U.Button(now, "Add as Need", function(self)
     local vv, name = self.vote, self.target
-    if vv.tiers[1].key == "need" then return M.Add(vv, name, "need") end
+    if L.Sole(vv.tiers[1].key) then return M.Add(vv, name, vv.tiers[1].key) end
     M.Choose(self, tierOptions(vv.tiers), function(tier) M.Add(vv, name, tier) end)
   end)
   win.decline = U.Button(now, "Decline", function(self) M.Decline(self.vote, self.target) end)

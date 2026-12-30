@@ -8,6 +8,10 @@
 **Boss bar**
 - On a boss with one tank you can change who it is: the tank is a button, on the Boss bar, the Bosses page and in Tank order. That boss then follows the new tank, assignments and all. **All bosses** and **Ask tanks** leave these bosses alone. It needs groups copied from the website after this version
 
+**Loot**
+- Shards, the owl statuette and other things nobody can wear are voted on with **Roll** or **Pass**: the highest roll wins, for 0 GP. No price to type
+- Raid control has a box **Roll or Pass** for any item not put up yet. It is remembered for that item; a price typed beside it no longer changes the kind
+
 **Fixes**
 - Once you import the groups of a new raid, Overview and the tab Night show that raid, not the last one; the last raid stays one click away on Overview
 - The addon's own tooltips stay on the screen

@@ -41,6 +41,7 @@ local function tierWord(tiers, key)
   if key == "pass" then return "Pass" end
   if key == "ms_roll" then return "main spec (pug)" end
   if key == "os_roll" then return "off spec (pug)" end
+  if key == "roll" then return "Roll" end
   local t = key and L.Tier(tiers, key)
   return t and t.label or key == "need" and "Recipe" or key
 end

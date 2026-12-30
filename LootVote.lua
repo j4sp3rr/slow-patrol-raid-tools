@@ -249,6 +249,29 @@ function V.Recipe(id)
   if it.class == 9 and it.sub and L.PROFESSIONS[it.sub] then return it.sub end
 end
 
+-- Roll or Pass instead of points. The rule: nothing to wear, no recipe of a profession, no price of its own. Never guessed: without the website's
+-- prices a set token has none either, and an item the game does not know is not one
+local NOWHERE = { [""] = true, INVTYPE_NON_EQUIP = true, INVTYPE_NON_EQUIP_IGNORE = true }
+function V.RollRule(id)
+  local own = V.Settings().items
+  if V.fake or not (own and next(own)) or own[id] or V.Recipe(id) then return false end
+  local it = V.Info(id)
+  return it.class ~= nil and NOWHERE[it.loc or "?"] or false
+end
+
+-- what the checkbox of Raid control says: an officer's mark, else the rule. A recipe has its own vote
+function V.RollOnly(id)
+  if V.Recipe(id) then return false end
+  local mark = db.roll and db.roll[id]
+  if mark == nil then return V.RollRule(id) end
+  return mark
+end
+
+function V.MarkRoll(id, on)
+  db.roll = db.roll or {}
+  if on == V.RollRule(id) then db.roll[id] = nil else db.roll[id] = on end
+end
+
 -- ---------------------------------------------------------------- what the player's own game says about an item
 
 local function isRed(c)
@@ -912,7 +935,7 @@ end
 -- what this player's list says about the item of a vote; "" without a list, and for a recipe
 function V.Wished(vote)
   local list = U.Try(V, "MyWish")
-  if not list or vote.tiers[1].key == "need" then return "" end
+  if not list or L.Sole(vote.tiers[1].key) then return "" end
   local letter = list.items[vote.item]
   return " \194\183 " .. (letter and "your list: " .. V.WishWord(letter, vote.tiers) or "not on your list")
 end
@@ -1128,7 +1151,7 @@ end
 
 -- "C": what this character's own list says for the item, to the loot master just before the first answer (again only for another list)
 function V.SendChoice(vote)
-  if vote.from == V.Me() or vote.tiers[1].key == "need" then return end
+  if vote.from == V.Me() or L.Sole(vote.tiers[1].key) then return end
   local list = V.MyWish()
   if not list or vote.cAt == list.at then return end
   vote.cAt = list.at
