@@ -283,7 +283,8 @@ local frames, painters = {}, {}
 local nav, barButtons, role = {}, {}, {}
 local tabs, tabLine, tabButtons = nil, nil, {}  -- the row of parts on the page of Options
 local current, boxed, note, ticking
-local content, barNeed = WIDE - LEFT, 0  -- how wide a page is now
+local content, barNeed = WIDE - LEFT, 0  -- how wide a page is now, in the page's own units
+local room, zoom, FIRST = content, 1, HIGH  -- its room in the window's units, how much larger it is drawn, its first height
 local needed = content  -- what the pages asked for: never less again. Pages are built this wide; a wider window leaves room
 local chosen, picked  -- the line chosen on Tonight and on Loot
 
@@ -324,10 +325,17 @@ local function show(thing, on)
   if on then thing:Show() else thing:Hide() end
 end
 
+-- a page, or the row of parts over it, where the pages are and as large as they are drawn
+local function place(f)
+  f:SetScale(zoom)
+  f:ClearAllPoints()
+  f:SetPoint("TOPLEFT", win, "TOPLEFT", LEFT / zoom, -HEAD / zoom)  -- offsets grow with it
+  f:SetSize(content, HIGH)  -- its lines and what stands at the right hang from its right edge
+end
+
 local function frame()
   local f = CreateFrame("Frame", nil, chrome)
-  f:SetPoint("TOPLEFT", win, "TOPLEFT", LEFT, -HEAD)
-  f:SetSize(content, HIGH)
+  place(f)
   f:Hide()
   return f
 end
@@ -1363,10 +1371,11 @@ function H.Paint()
   paintBar()
   paintNav()
   paintTitle()
+  place(tabs)
   if not boxed then
     local f = frames[current]
     if f then
-      f:SetSize(content, HIGH)  -- its lines and what stands at the right hang from its right edge
+      place(f)
       if f.stretch then f.stretch() end
     end
     if f and painters[current] then painters[current](f) end
@@ -1385,24 +1394,29 @@ local function tick()
 end
 H.Tick = tick
 
--- the window at this size: where the pages are and how much room they have
+-- the window at this size: where the pages are and how much room they have. A page that is wider and taller than at first is drawn
+-- larger; what the pages need is in their own units, so that the factor and the window's width cannot chase each other
 local function lay(wide, high)
-  content, HIGH = wide - LEFT, high - HEAD - NOTES
+  room, high = wide - LEFT, high - HEAD - NOTES
+  local was = zoom
+  zoom = math.max(1, math.min(room / math.max(WIDE - LEFT, needed, barNeed - LEFT), high / FIRST))
+  content, HIGH = room / zoom, high / zoom
   ANS = HIGH - 100
   shell.body:ClearAllPoints()
   shell.body:SetPoint("TOPLEFT", win, "TOPLEFT", LEFT, -HEAD)
-  shell.body:SetSize(content, HIGH)
+  shell.body:SetSize(room, high)  -- Recruit, Bosses and the paste box use the room itself
+  if zoom ~= was then U.Thin() end  -- lines of one pixel are reckoned at the scale they have
 end
 
 -- width: what a page needs. Returns how wide the page is now, which the player may have made more, and what is needed
 function H.Size(width)
   needed = math.max(needed, width or 0, barNeed - LEFT)
-  if win.sizing then return content, needed end  -- the mouse has it
+  if win.sizing then return room, needed end  -- the mouse has it
   local wide, high = LEFT + needed, TALL
   if win.sizer then wide, high = U.SizeOf(win) end
   win:SetSize(wide, high)
   lay(wide, high)
-  return content, needed
+  return room, needed
 end
 
 local function redraw()
@@ -1505,7 +1519,7 @@ local function lay()
     end
     b.listed = true
     b:ClearAllPoints()
-    b:SetPoint("TOPLEFT", win, "TOPLEFT", LEFT + x, -HEAD - 8)
+    b:SetPoint("TOPLEFT", tabs, "TOPLEFT", x, -8)
     x = x + b.need + T.gap
     b:Show()
   end
@@ -1604,7 +1618,7 @@ function H.Build(window, parts)
   sub:SetPoint("TOPLEFT", win, "TOPLEFT", T.pad + U.LOGO_ROOM + U.Width("SlowPatrol", T.title, true) + 12, -13)
   sub:SetSize(300, 17)
   tabs = CreateFrame("Frame", nil, chrome)
-  tabs:SetAllPoints()
+  place(tabs)
   tabs:Hide()
   tabLine = U.Solid(tabs, T.accent, "OVERLAY")
   pasteButton = U.Button(chrome, "Paste from the website", function() shell.paste() end)
