@@ -101,7 +101,7 @@ end
 -- people: who got the officer's newest EP, so a group that split after the start is two. Officers who share half of them counted the same
 -- raid (a take-over)
 function N.Raids(entries, key, alts)
-  local by, authors, undone = {}, {}, L.Undone(entries)
+  local by, authors, undone = {}, {}, V.Undone(entries)
   for id, e in pairs(entries) do
     local author = L.Seq(id)
     if e.kind == "ep" and e.night == key and e.who and author and author ~= "site" and not undone[id]
@@ -243,7 +243,7 @@ function N.Given(entries, key, alts)
   local out, undone = {}, nil
   for id, e in pairs(entries) do
     if e.kind == "ep" and e.night == key and e.who and not L.ANSWERS[e.why] then
-      undone = undone or L.Undone(entries)
+      undone = undone or V.Undone(entries)
       if not undone[id] then
         local s = N.Same(e, alts)
         out[s] = out[s] or {}
@@ -263,8 +263,7 @@ function N.Clock(t) return (date("%H:%M", t)) end
 
 -- 23:00 of that evening, and three hours later for a start after it
 function N.Stop(start)
-  local h, m, s = date("%H:%M:%S", start):match("^(%d+):(%d+):(%d+)$")
-  local stop = h and start + 23 * 3600 - h * 3600 - m * 60 - s or 0
+  local stop = L.End(L.Day(start))  -- Amsterdam's clock, not this PC's
   return stop > start and stop or start + 3 * 3600
 end
 
@@ -362,6 +361,8 @@ local function tell()
   saidAt = GetTime()
   V.Send(V.NIGHT, ("S %s %d %d %d %d %d %d %d %d %d %d"):format(n.key, n.start, n.stop, n.done.start and 1 or 0, ticksDone(n), math.max(boss, n.boss or 0),
     n.late or 0, n.ep.start, n.ep.every, n.ep.tick, n.ep.boss), "GUILD", nil, "S")
+  -- of its own: 1.2.0 takes an S line of exactly those numbers and skips this one
+  if n.notYet or n.noEarly then V.Send(V.NIGHT, ("M %s %d %d"):format(n.key, n.notYet or 0, n.noEarly and 1 or 0), "GUILD", nil, "M") end
 end
 
 local function hello()
@@ -735,7 +736,7 @@ function N.Undo()
   local n = db.night
   if not n then return end
   local entries, back = V.Entries(), {}
-  local undone = L.Undone(entries)
+  local undone = V.Undone(entries)
   for _, id in ipairs(n.made) do
     if entries[id] and not undone[id] then back[#back + 1] = L.Undo(entries[id], "mistake") end
   end
@@ -830,7 +831,7 @@ function N.Fresh()
   local day, made, title = U.Try(ns.Raid, "Day")
   if not title then return end
   local entries, key, ended = V.Entries(), nil, 0
-  local undone = L.Undone(entries)  -- as Hub.lua's last raid: what was undone was no raid
+  local undone = V.Undone(entries)  -- as Hub.lua's last raid: what was undone was no raid
   for id, e in pairs(entries) do
     if (e.kind == "ep" or e.kind == "gp") and e.night and not undone[id] and not L.ANSWERS[e.why] then
       if not key or e.night > key then key = e.night end
@@ -868,7 +869,7 @@ function N.Begin(auto)
   local began = plan and plan.start or db.log.from or now
   local late = now >= began + set.ep.every * 60
   if not plan and not late then began = now end
-  local n = { key = plan and plan.key or date("%Y-%m-%d", began), start = began, stop = plan and plan.stop or N.Stop(began), ep = set.ep, by = V.Me(), done = {},
+  local n = { key = plan and plan.key or L.Day(began), start = began, stop = plan and plan.stop or N.Stop(began), ep = set.ep, by = V.Me(), done = {},
     made = {}, late = late and now or nil }
   db.night = n
   gone = nil
@@ -899,7 +900,7 @@ local function consider(r, now)
   elseif planned(now, 12 * 3600, 12 * 3600) then
     return  -- the time is known and it is not now
   end
-  local today = date("%Y-%m-%d", now)
+  local today = L.Day(now)
   if db.over == today or db.asked == today or V.testing and not V.fake then return end
   db.asked = today
   ask("start", "ask", "Start raid night?", r.zone or "You are in a raid", { { "Not now", function() end }, { "Start", function() N.Begin() end, true } })
@@ -957,6 +958,18 @@ local function run(n, r, now)
   if not saidAt or GetTime() - saidAt >= 60 then tell() end
 end
 
+-- EP for this kill is in the record, given to somebody who was there: the other raid's same boss does not count
+local function stands(n, k)
+  local alts, here = V.Settings().alts, {}
+  for name in (N.At(db.log.segs, k.t, GAP) or ""):gmatch("[^|]+") do here[L.Person(alts, name)] = true end
+  for _, e in pairs(V.Entries()) do
+    if e.kind == "ep" and e.why == "boss" and e.night == n.key and e.who and here[L.Person(alts, e.who)]
+        and (e.name == k.name or math.abs(e.t - k.t) < SAME) then
+      return true
+    end
+  end
+end
+
 -- another officer counts: take over once they have been gone for a while
 local function watch(n, r, now)
   if now >= n.stop + 4 * 3600 then db.night = nil return end
@@ -967,7 +980,7 @@ local function watch(n, r, now)
   gone = nil
   n.by = V.Me()
   for _, k in ipairs(db.log.kills) do  -- what the other one had given already
-    if n.boss and k.t <= n.boss + 60 then n.done["b" .. k.name] = true end
+    if stands(n, k) then n.done["b" .. k.name] = true end
   end
   tell()
   N.Paint()
@@ -1014,7 +1027,7 @@ function N.Event(event, id, name, _, _, success)
     V.test.Stop(false, "a fight started", true)  -- then the pull counts as always
   end
   if event == "PLAYER_REGEN_DISABLED" then  -- the first pull: asked once more
-    if db.asked == date("%Y-%m-%d", V.Now()) and db.pulled ~= db.asked and not db.night and not (asks.start and asks.start:IsShown()) then
+    if db.asked == L.Day(V.Now()) and db.pulled ~= db.asked and not db.night and not (asks.start and asks.start:IsShown()) then
       db.pulled, db.asked = db.asked, nil
       quiet("start")
       N.Step()
@@ -1062,6 +1075,14 @@ function N.Message(text, channel, sender)
     if n and n.key == over and n.by == from then
       db.night, db.over = nil, over
       N.Paint()
+    end
+    return
+  end
+  local night, at, early = text:match("^M (%S+) (%d+) ([01])$")
+  if night then
+    if n and n.key == night and n.by == from then
+      if tonumber(at) > 0 then n.notYet = tonumber(at) end
+      n.noEarly = early == "1" or nil
     end
     return
   end

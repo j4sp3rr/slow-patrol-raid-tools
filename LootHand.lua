@@ -355,7 +355,7 @@ end
 -- an award belongs to a row: by item, open row, in the order put up
 local function link()
   local entries, now = V.Entries(), V.Now()
-  local undone = L.Undone(entries)
+  local undone = V.Undone(entries)
   local used = {}
   for id in pairs(db.handUsed) do used[id] = true end
   for _, r in ipairs(rows()) do
@@ -444,7 +444,7 @@ local function announce()
     local old = mem.said[r.id]
     seen[r.id] = true
     if old and old.key ~= key and r.state ~= "handed" then
-      send(("W;%d;%s;%s"):format(old.item, old.key, L.Undone(V.Entries())[old.key] and "changed" or "gone"))
+      send(("W;%d;%s;%s"):format(old.item, old.key, V.Undone(V.Entries())[old.key] and "changed" or "gone"))
       mem.said[r.id] = nil
     end
     if key then
@@ -561,7 +561,7 @@ end
 local function askAround()
   local me, now = V.Me(), V.Now()
   local entries = V.Entries()
-  local undone = L.Undone(entries)
+  local undone = V.Undone(entries)
   for id, e in pairs(entries) do
     if e.kind == "gp" and e.item and e.who == me and not undone[id] and now - e.t < KEEP and not mem.asked[id] then
       mem.asked[id] = true
@@ -739,7 +739,7 @@ end
 
 local function awarded(r, partner)
   local e = r.award and V.Entries()[r.award]
-  return e and e.who == partner and not L.Undone(V.Entries())[r.award] and true or false
+  return e and e.who == partner and not V.Undone(V.Entries())[r.award] and true or false
 end
 
 -- my side holds exactly what was placed

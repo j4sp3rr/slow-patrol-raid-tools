@@ -57,7 +57,7 @@ end
 -- recipes of a profession from our record, per person: awards that stand, not disenchanted, not a pug's
 local function recipesOf(prof, alts)
   local entries = V.Entries()
-  local undone, out = L.Undone(entries), {}
+  local undone, out = V.Undone(entries), {}
   for id, e in pairs(entries) do
     if (e.kind == "gp" or e.kind == "import") and e.who and e.item and not e.pug and e.why ~= "disenchant" and not undone[id]
       and V.Recipe(e.item) == prof then
@@ -350,7 +350,7 @@ local used = {}  -- awards that already stand for a vote, so that a late answer 
 -- an award in the record of `item` since `opened`, to `who` or to anybody, by any officer: one vote's each (`used`)
 local function award(used, item, opened, who)
   local entries = V.Entries()
-  local undone = L.Undone(entries)
+  local undone = V.Undone(entries)
   for id, e in pairs(entries) do
     if e.kind == "gp" and e.item == item and e.t >= opened and (not who or e.who == who) and not undone[id] and not used[id] then
       used[id] = true
@@ -668,7 +668,7 @@ local function state(i)
   local undone
   for id, e in pairs(entries) do
     if e.kind == "gp" and e.item == item and V.Now() - e.t < RECENT then
-      undone = undone or L.Undone(entries)
+      undone = undone or V.Undone(entries)
       if not undone[id] then given = given + 1 end
     end
   end
@@ -1067,7 +1067,7 @@ end
 function M.Change(id, what, why, who, tierKey)
   local entries = V.Entries()
   local e = entries[id]
-  if not (e and V.Officer(V.Me())) or L.Undone(entries)[id] then return end
+  if not (e and V.Officer(V.Me())) or V.Undone(entries)[id] then return end
   local new
   if what == "give" and isPug(who) then  -- a pug never pays
     new = { kind = "gp", who = who, pug = true, item = e.item, name = e.name, tier = "ms_roll", why = why, ref = e.id, night = e.night }
@@ -2106,7 +2106,7 @@ local function doneList()
   if done and not dirty then return done end
   dirty = false
   local entries = V.Entries()
-  local undone, waiting, out = L.Undone(entries), {}, {}
+  local undone, waiting, out = V.Undone(entries), {}, {}
   for _, r in ipairs(rows()) do
     if r.state ~= "handed" and r.award then waiting[r.award] = true end
   end

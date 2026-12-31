@@ -277,18 +277,51 @@ end
 
 L.LATE_FROM = "2026-12-30"  -- from this raid night on, no EP tick after 23:00 counts
 
-local function after23(e) return date("%Y-%m-%d", e.t) > e.night or date("%H:%M:%S", e.t) > "23:00:00" end
+-- Amsterdam's clock, worked out from UTC: every PC judges a night the same, whatever its own time zone
+local function days(y, m, d)  -- since 1 January 1970
+  if m <= 2 then y, m = y - 1, m + 12 end
+  return 365 * y + floor(y / 4) - floor(y / 100) + floor(y / 400) + floor((153 * (m - 3) + 2) / 5) + d - 719469
+end
+
+-- how far Amsterdam is ahead of UTC at t, a moment of the year y: summer time from the last Sunday of March to that of October, 01:00 UTC
+local function ahead(t, y)
+  local function lastSunday(m)
+    local d = days(y, m, 31)
+    return (d - (d + 4) % 7) * 86400 + 3600
+  end
+  return t >= lastSunday(3) and t < lastSunday(10) and 7200 or 3600
+end
+
+-- 23:00 in Amsterdam on the date of that night, the planned end the website sends; nil when it is no date
+function L.End(night)
+  local y, m, d = tostring(night):match("^(%d+)-(%d+)-(%d+)$")
+  if not y then return nil end
+  local noon = days(tonumber(y), tonumber(m), tonumber(d)) * 86400 + 43200
+  return noon + 11 * 3600 - ahead(noon, tonumber(y))
+end
+
+-- the date in Amsterdam at t
+function L.Day(t)
+  local y = 1970 + floor(t / 31556952)
+  if t < days(y, 1, 1) * 86400 then y = y - 1 elseif t >= days(y + 1, 1, 1) * 86400 then y = y + 1 end
+  local n, m = floor((t + ahead(t, y)) / 86400), 12
+  if n >= days(y + 1, 1, 1) then y, m = y + 1, 1 end
+  while n < days(y, m, 1) do m = m - 1 end
+  return ("%04d-%02d-%02d"):format(y, m, n - days(y, m, 1) + 1)
+end
 
 -- {id = {late = true, back = true or nil}}: ticks that do not count. An older addon still makes them and they travel as they came; the
 -- website takes each back with a correction of the same player and time. back: that correction is here, so for the points both count and
 -- it is never taken off twice; the night's own views leave the tick out either way. A night whose first EP came after 23:00 keeps its
 -- ticks. A reversed tick is no late one: it and its reversal cancel
 function L.Late(entries, alts)
-  local ticks, first, back, reversed = {}, {}, {}, {}
+  local ticks, first, back, reversed, ends = {}, {}, {}, {}, {}
   for id, e in pairs(entries) do
-    if e.kind == "ep" and e.night and e.night >= L.LATE_FROM and e.who and L.Seq(id) ~= "site" then
-      first[e.night] = math.min(first[e.night] or e.t, e.t)
-      if e.why == "tick" then ticks[#ticks + 1] = e end
+    local night = e.kind == "ep" and e.night
+    if night and night >= L.LATE_FROM and e.who and L.Seq(id) ~= "site" then
+      first[night] = math.min(first[night] or e.t, e.t)
+      if ends[night] == nil then ends[night] = L.End(night) or false end
+      if e.why == "tick" and ends[night] and e.t > ends[night] then ticks[#ticks + 1] = e end  -- only the late ones are sorted
     elseif e.kind == "fix" and e.ep and e.who and L.Seq(id) == "site" then  -- the website's "correction"
       local key = L.Person(alts, e.who) .. "|" .. e.t .. "|" .. e.ep
       back[key] = (back[key] or 0) + 1
@@ -299,7 +332,7 @@ function L.Late(entries, alts)
   table.sort(ticks, function(a, b) return a.id < b.id end)
   local out = {}
   for _, e in ipairs(ticks) do
-    if not reversed[e.id] and after23(e) and not after23({ t = first[e.night], night = e.night }) then
+    if not reversed[e.id] and first[e.night] <= ends[e.night] then
       local key = L.Person(alts, e.who) .. "|" .. e.t .. "|" .. -(e.ep or 0)
       local paired = (back[key] or 0) > 0 or nil  -- one correction for one tick
       if paired then back[key] = back[key] - 1 end

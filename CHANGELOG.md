@@ -15,7 +15,7 @@
 - The Buffs page has **Post again**: the buff lines go to raid chat once more
 
 **Raid night**
-- No EP tick after 23:00. At 23:05 the question is **Has the raid ended?** with **Not yet** and **Ended**; bosses killed later still count. Without an answer the night closes at 23:35; **Not yet** or a later boss keeps it open for 30 minutes more
+- No EP tick after 23:00 Amsterdam time, whatever time zone your PC is in. At 23:05 the question is **Has the raid ended?** with **Not yet** and **Ended**; bosses killed later still count. Without an answer the night closes at 23:35; **Not yet** or a later boss keeps it open for 30 minutes more
 - A boss your raid killed up to 2 hours before the start counts too
 - A tick after 23:00 that an officer on an older version gave does not count
 

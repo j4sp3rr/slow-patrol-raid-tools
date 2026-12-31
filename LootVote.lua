@@ -562,6 +562,14 @@ function V.Standings()
   return points.out
 end
 
+-- L.Undone of the record, worked out once per change of it, as the points are
+local taken = {}
+function V.Undone(entries)
+  if not db or entries ~= db.entries then return L.Undone(entries) end
+  if taken.entries ~= entries then taken = { entries = entries, out = L.Undone(entries) } end
+  return taken.out
+end
+
 local function changed()
   if V.testing and not V.fake then return end  -- the windows show the test
   V.PaintStandings()
@@ -574,7 +582,7 @@ end
 local function store(e)
   if db.entries[e.id] then return false end
   db.entries[e.id] = e
-  points = {}
+  points, taken = {}, {}
   return true
 end
 
