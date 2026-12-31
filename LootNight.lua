@@ -13,6 +13,7 @@ local SAME = 90          -- two kills this close together are one kill, reported
 -- after the planned end: when to ask, and how long to wait for an answer. "Not yet" and a boss kill each give that long again
 local GRACE, WAIT = 300, 1800
 local EARLY = 2 * 3600         -- a boss this long before the start still counts
+local AGAIN = 900              -- after "Not yet" the question is back this much later
 local TAKE = 60          -- so long the officer who counts may be gone before the next one takes over
 local HEAR, NEWS, STALE = 10, 600, 1200  -- guild chat: wait for the other raid's entries; a kill older is no news; a raid quiet so long is over
 local OLD = 3 * 3600                     -- guild chat: no overview of a raid that ended so long ago
@@ -926,16 +927,18 @@ local function run(n, r, now)
     if not n then return end
   end
   award(n, now)
-  local from = math.max(n.stop, n.notYet or 0)  -- the end, or what showed since that the raid goes on
+  local seen = n.stop  -- the end, or the last boss since
   for _, k in ipairs(db.log.kills) do
-    if N.Ours(n, db.log.segs, k) then from = math.max(from, k.t) end
+    if N.Ours(n, db.log.segs, k) then seen = math.max(seen, k.t) end
   end
+  local from = math.max(seen, n.notYet or 0)  -- or "Not yet": what showed last that the raid goes on
+  local due = math.max(seen + GRACE, n.notYet and n.notYet + AGAIN or 0)
   if now >= math.max(n.stop + GRACE, from) + WAIT then return finish(n) end
   local t, over = held(n)
   local asked = asks["end"] and asks["end"].asking
   if (asked == "last" or asked == "left") and not over[asked] then quiet("end") end  -- the raid goes on
   if now >= n.stop + GRACE then
-    if now < from + GRACE then
+    if now < due then
       if asked and asked:find("^end") then quiet("end") end  -- the raid goes on
     elseif not InCombatLockdown() then
       ask("end", "end" .. from .. " " .. (t or ""), "Has the raid ended?", (t and t < n.stop and "EP counts up to " .. N.Clock(t) .. "."
