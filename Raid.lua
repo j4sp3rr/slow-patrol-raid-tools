@@ -3457,11 +3457,17 @@ local function paintBar()
   local words = table.concat(notes, "\n")
   local moved = words ~= bar.says:GetText()
   bar.says:SetWidth(wide)
+  bar.says:SetSpacing(3)
   bar.says:SetText("A")
   local one = bar.says:GetStringHeight() or T.body
   bar.says:SetText("A\nA")
   local step = math.max(1, (bar.says:GetStringHeight() or 2 * one + 3) - one)  -- a line and the space under it
   bar.says:SetText(words)
+  local room = tall - bar.lay.NOTES - BAR.EDGE
+  if (bar.says:GetStringHeight() or 0) > one and room < one + step then  -- more than one line at the least height: closed up, so that two fit
+    bar.says:SetSpacing(math.max(0, math.floor(room - 2 * one)))
+    step = math.max(1, one + math.max(0, math.floor(room - 2 * one)))
+  end
   local fits = math.max(1, math.floor((tall - bar.lay.NOTES - BAR.EDGE + step - one) / step))
   bar.scroll:SetSize(wide, fits * step - (step - one))  -- whole lines only
   bar.scroll.step = 2 * step
