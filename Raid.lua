@@ -297,6 +297,17 @@ function R.ForNight(entry, night)
   return at ~= nil and (date("%Y-%m-%d", at) == night or date("%Y-%m-%d", at - 6 * 3600) == night)
 end
 
+-- does entry a replace b where the groups are of `night`? One made for that night is not replaced by another night's (a raid leader who still has last
+-- week's text), else the newer one
+function R.Beats(a, b, night)
+  if not b then return true end
+  if night then
+    local mine, theirs = R.ForNight(a, night), R.ForNight(b, night)
+    if mine ~= theirs then return mine end
+  end
+  return (a.at or 0) > (b.at or 0)
+end
+
 function R.Saved(boss, saved, chars)
   local forBoss = type(saved) == "table" and saved[boss.name]
   local entry = type(forBoss) == "table" and R.Entry(forBoss[R.Key(boss, chars)])
@@ -1138,15 +1149,15 @@ function R.TakeState(ask, text)
 end
 
 -- the saved orders of tanks who are all in `there` ({character = true}), for another raid leader's addon. kind: "Q" asks for theirs back, "A" is that answer.
--- than: {boss = {key = time}}: only what is newer. nil when an answer would be empty
-function R.Orders(saved, raidType, there, kind, than)
+-- than: {boss = {key = their entry}}: only what replaces it (R.Beats, for the groups of `night`). nil when an answer would be empty
+function R.Orders(saved, raidType, there, kind, than, night)
   local out = { kind .. ";" .. raidType }
   for boss, orders in pairs(saved) do
     for key in pairs(type(orders) == "table" and orders or {}) do
       local entry, all = R.Entry(orders[key]), true
       for name in key:gmatch("[^|]+") do all = all and there[name] end
       local theirs = than and than[boss] and than[boss][key]
-      if entry and all and not (theirs and theirs >= (entry.at or 0)) then
+      if entry and all and R.Beats(entry, theirs, night) then
         -- the order is an eighth field and its night a ninth: an older addon reads seven or eight
         out[#out + 1] = table.concat({ "O", boss, (key:gsub("|", ",")), entry.main or "", entry.at or 0, entry.by == "agreed" and "a" or "l", entry.cost or "?" }, ";")
           .. ((entry.order or entry.night) and ";" .. table.concat(entry.order or {}, ",") or "") .. (entry.night and ";" .. entry.night or "")
@@ -2045,7 +2056,11 @@ function Ord.swapped(list, i, j)
 end
 
 -- order, site: characters. main nil: the website's order again. The empty entry stays, so that another raid leader's older one does not bring it back
-local function save(raidType, boss, order, site, by, costs)
+-- the date of the groups loaded here, nil without one
+function Ord.night(raidType) return data and data.type == raidType and data.date ~= "" and data.date or nil end
+
+-- night: the date of the groups the choice was made with. outcome: of a question, whose night may not be this player's
+local function save(raidType, boss, order, site, by, costs, night, outcome)
   local all = db.tanks[raidType] or {}
   db.tanks[raidType] = all
   all[boss] = type(all[boss]) == "table" and all[boss] or {}
@@ -2054,8 +2069,10 @@ local function save(raidType, boss, order, site, by, costs)
   if not other and by == "leader" then main = nil end
   local key = table.concat(names, "|")
   local before = R.Entry(all[boss][key])  -- always newer than what it replaces: another raid leader's addon takes the newest
+  local here = Ord.night(raidType)
+  if outcome and before and here and night and night ~= here and R.ForNight(before, here) then return end
   all[boss][key] = { main = main, at = math.max(now(), before and before.at and before.at + 1 or 0), by = by, cost = main and table.concat(costs, ",") or nil,
-    order = main and other and Ord.copyOf(order) or nil, night = data and data.type == raidType and data.date ~= "" and data.date or nil }
+    order = main and other and Ord.copyOf(order) or nil, night = night }
 end
 
 local function myRank() return (select(3, read())) end
@@ -2076,7 +2093,7 @@ function Ord.keepOutcome()
       local boss = ask.bosses[i]
       ask.applied[i] = mark
       if r.how == "agreed" then ask.places[i], ask.decided[i] = r.places, nil end
-      save(ask.type, boss.name, Ord.namesOf(ask, r.places), Ord.namesOf(ask, boss.order), r.how, boss.costs[r.places[1]])
+      save(ask.type, boss.name, Ord.namesOf(ask, r.places), Ord.namesOf(ask, boss.order), r.how, boss.costs[r.places[1]], ask.night, true)
     end
   end
 end
@@ -2188,6 +2205,7 @@ function Ord.sendAsk(one)
   tk.nr = (tk.nr or 0) + 1
   local text = R.Ask(data, s.raid, one and { s.boss.name } or orderOf(s.raid), db.tanks[data.type], s.chars)
   local ask = R.ReadAsk(text)
+  ask.night = Ord.night(data.type)
   local number, by = {}, {}
   for i, name in ipairs(ask.tanks) do number[name] = i end
   for _, b in ipairs(s.raid.bosses) do by[b.name] = b end
@@ -2196,7 +2214,10 @@ function Ord.sendAsk(one)
     for _, name in ipairs(R.Places(by[b.name], R.Saved(by[b.name], db.tanks[data.type], s.chars), s.chars)) do places[#places + 1] = number[name] end
     ask.places[i] = places
   end
-  enqueue("t", R.Chunks(text, session, tk.nr, "t"), function(why)
+  local out = R.Chunks(text, session, tk.nr, "t")
+  -- the night goes in a message of its own, first: an addon up to 1.2.1 drops it, and the question it reads is as before
+  if ask.night then table.insert(out, 1, VERSION .. ";tn;" .. session .. ";" .. tk.nr .. ";" .. ask.night) end
+  enqueue("t", out, function(why)
     if not why then return end
     if tk.ask == ask then tk.ask = nil end
     R.Paint()
@@ -2268,6 +2289,7 @@ R.AskAll = told(function() askTanks() end)
 function Ord.asked(boss, names)
   local ask = tk.ask
   if not ask or ask.type ~= data.type or myRank() == 0 then return end
+  if ask.night and Ord.night(data.type) and ask.night ~= data.date then return end  -- a question of other groups: your own click is for these
   for i, b in ipairs(ask.bosses) do
     if b.name == boss and #b.order == #names then
       local there = Ord.namesOf(ask, b.order)
@@ -2294,7 +2316,7 @@ function Ord.setPlaces(s, boss, order, quiet)
     Ord.decide(i, places)
     if not quiet then changed(true) end
   else
-    save(data.type, boss.name, order, R.Site(boss, s.chars), "leader", costs)
+    save(data.type, boss.name, order, R.Site(boss, s.chars), "leader", costs, Ord.night(data.type))
     if boss.one and not (look or ns.LootVote and ns.LootVote.testing) then Ord.sendOne(boss.name) end
     if not quiet then R.Paint() end
   end
@@ -4307,7 +4329,9 @@ function R.PretendAsk()
       text[#text + 1] = "V;" .. main_ .. "\nM;>> Pretend boss\nJ;Tanks;main " .. main_ .. ", " .. table.concat(others, ", ")
     end
     local d = R.Parse(table.concat(text, "\n"))
-    newAsk(R.ReadAsk(R.Ask(d, d.raids[1], { "Pretend boss" }, {})), "tour", 1, nil, "Old Marrow")
+    local pretend = R.ReadAsk(R.Ask(d, d.raids[1], { "Pretend boss" }, {}))
+    pretend.night = d.date ~= "" and d.date or nil
+    newAsk(pretend, "tour", 1, nil, "Old Marrow")
   end)
 end
 
@@ -4451,8 +4475,13 @@ local function hello(to, theirs)
 end
 
 -- the messages about the tank order: t = the question, ta = an answer, to = where it stands, tp = saved orders; tf = an answer's whole order and
--- tg = the orders now, which an addon up to 1.0.5 drops
+-- tg = the orders now, which an addon up to 1.0.5 drops; tn = the night of the question that follows, which one up to 1.2.1 drops
 local function tankMessage(kind, text, from, name, channel, sender)
+  if kind == "tn" then
+    local theirs, nr, night = text:match("^(%d+);(%d+);(%d%d%d%d%-%d%d%-%d%d)$")
+    if night and (from.rank or 0) > 0 and channel == "RAID" then tk.night = { from.name .. ";" .. theirs .. ";" .. nr, night } end
+    return
+  end
   if kind == "ta" or kind == "tf" then
     local theirs, nr, words = text:match("^(%d+);(%d+);(.+)$")
     local ask = tk.ask
@@ -4490,6 +4519,7 @@ local function tankMessage(kind, text, from, name, channel, sender)
   if kind == "t" then
     local ask = R.ReadAsk(whole)
     if not ask or not within(ask.tanks, name) and myRank() == 0 then return end
+    ask.night = tk.night and tk.night[1] == from.name .. ";" .. theirs .. ";" .. nr and tk.night[2] or nil
     newAsk(ask, theirs, nr, nil, from.name)
     if tk.me then hello(from.name, tostring(theirs)) end
     R.Paint()
@@ -4511,12 +4541,11 @@ local function tankMessage(kind, text, from, name, channel, sender)
     db.tanks[raidType] = all
     for _, o in ipairs(list) do
       all[o.boss], than[o.boss] = type(all[o.boss]) == "table" and all[o.boss] or {}, than[o.boss] or {}
-      than[o.boss][o.key] = o.entry.at or 0
-      local mine_ = R.Entry(all[o.boss][o.key])
-      if not mine_ or (mine_.at or 0) < (o.entry.at or 0) then all[o.boss][o.key] = o.entry end
+      than[o.boss][o.key] = o.entry
+      if R.Beats(o.entry, R.Entry(all[o.boss][o.key]), Ord.night(raidType)) then all[o.boss][o.key] = o.entry end
     end
     for _, m in ipairs((read())) do there[m.name] = true end
-    local back_ = asks == "Q" and R.Orders(all, raidType, there, "A", than)
+    local back_ = asks == "Q" and R.Orders(all, raidType, there, "A", than, Ord.night(raidType))
     if back_ then
       enqueue("tp back" .. (listed and sender or ""), R.Chunks(back_, session, nil, "tp"), function() end, listed and sender or nil)
     end
@@ -4586,7 +4615,7 @@ function R.Message(prefix, text, channel, sender)
     if from.name ~= name then compMessage(comp, words, from, sender, channel) end
     return
   end
-  local kind, rest = text:match("^" .. VERSION .. ";(t[aopfg]?);(.+)$")
+  local kind, rest = text:match("^" .. VERSION .. ";(t[aopfgn]?);(.+)$")
   if channel ~= "RAID" and kind ~= "tp" then return end
   local hi = text:match("^" .. VERSION .. ";hi;(%d+)$")
   if hi then
