@@ -479,10 +479,61 @@ local function held(n)
   return t, over
 end
 
+-- which of the kills have their EP in the record, given to somebody who was there (the other raid's same boss does not count):
+-- own[kill] under its name or at its time, hand[kill] under "Boss N". An unnamed boss added by hand, given at or after a kill that has no EP
+-- of its own, stands for that one kill, the latest of them
+local function recorded(n)
+  local alts, entries, awards = V.Settings().alts, V.Entries(), {}
+  local undone = V.Undone(entries)
+  for id, e in pairs(entries) do
+    if e.kind == "ep" and e.why == "boss" and e.night == n.key and e.who and e.name then
+      local key = e.name .. "|" .. e.t
+      awards[key] = awards[key] or { name = e.name, t = e.t, people = {} }
+      awards[key].people[L.Person(alts, e.who)] = true
+      awards[key].stands = awards[key].stands or not undone[id]
+    end
+  end
+  local there = {}
+  local function gotIt(a, k)
+    if not there[k] then
+      there[k] = {}
+      for name in (N.At(db.log.segs, k.t, GAP) or ""):gmatch("[^|]+") do there[k][L.Person(alts, name)] = true end
+    end
+    for who in pairs(a.people) do
+      if there[k][who] then return true end
+    end
+  end
+  local own, hand, spare = {}, {}, {}
+  for _, a in pairs(awards) do
+    local used
+    for _, k in ipairs(db.log.kills) do
+      if (a.name == k.name or math.abs(a.t - k.t) < SAME) and gotIt(a, k) then own[k], used = true, true end
+    end
+    if not used and a.stands and a.name:find("^Boss %d+$") then spare[#spare + 1] = a end
+  end
+  table.sort(spare, function(x, y) return x.t < y.t end)
+  for _, a in ipairs(spare) do
+    local best
+    for _, k in ipairs(db.log.kills) do
+      if not own[k] and not hand[k] and k.t <= a.t and N.Ours(n, db.log.segs, k) and gotIt(a, k) and (not best or k.t > best.t) then best = k end
+    end
+    if best then hand[best] = true end
+  end
+  return own, hand
+end
+
 local function award(n, now)
   local guild, alts, t = V.Guild(), V.Settings().alts, held(n)
   local due = N.Due(n, db.log.kills, t and math.min(now, t) or now, db.log.segs)
   if not guild or #due == 0 then return end
+  for _, d in ipairs(due) do
+    if d.why == "boss" then  -- looked up only when a boss is due: it reads the whole record
+      local _, hand = recorded(n)
+      for k in pairs(hand) do n.done["b" .. k.name] = true end
+      due = N.Due(n, db.log.kills, t and math.min(now, t) or now, db.log.segs)
+      break
+    end
+  end
   local given, new, news = N.Given(V.Entries(), n.key, alts), {}, {}
   local had = {}  -- boss|main: was in the record before, undone or not
   for _, e in pairs(V.Entries()) do
@@ -958,18 +1009,6 @@ local function run(n, r, now)
   if not saidAt or GetTime() - saidAt >= 60 then tell() end
 end
 
--- EP for this kill is in the record, given to somebody who was there: the other raid's same boss does not count
-local function stands(n, k)
-  local alts, here = V.Settings().alts, {}
-  for name in (N.At(db.log.segs, k.t, GAP) or ""):gmatch("[^|]+") do here[L.Person(alts, name)] = true end
-  for _, e in pairs(V.Entries()) do
-    if e.kind == "ep" and e.why == "boss" and e.night == n.key and e.who and here[L.Person(alts, e.who)]
-        and (e.name == k.name or math.abs(e.t - k.t) < SAME) then
-      return true
-    end
-  end
-end
-
 -- another officer counts: take over once they have been gone for a while
 local function watch(n, r, now)
   if now >= n.stop + 4 * 3600 then db.night = nil return end
@@ -979,8 +1018,9 @@ local function watch(n, r, now)
   if now - gone < TAKE * (place(candidates(r, false, n.by), V.Me()) or 1) then return end
   gone = nil
   n.by = V.Me()
-  for _, k in ipairs(db.log.kills) do  -- what the other one had given already
-    if stands(n, k) then n.done["b" .. k.name] = true end
+  local own, hand = recorded(n)  -- what the others had given already
+  for _, k in ipairs(db.log.kills) do
+    if own[k] or hand[k] then n.done["b" .. k.name] = true end
   end
   tell()
   N.Paint()

@@ -1578,8 +1578,6 @@ function R.Hash(names)
   return h
 end
 
--- kind "bf", enqueued slow so jobs and groups never wait for it. With every Post and Groups, also unchanged: who joined, reloaded or logged in since
--- has it with their assignment
 -- the buff lines of these groups as addon messages
 function R.BuffMessages(raid, sess, nr)
   local names, lines = {}, {}
@@ -1591,6 +1589,8 @@ function R.BuffMessages(raid, sess, nr)
   return R.Chunks(R.Pack(table.concat(lines, "\n"), db.stamp or { made = data.made or 0, pasted = 0 }), sess, nr, "bf")
 end
 
+-- kind "bf", enqueued slow so jobs and groups never wait for it. With every Post and Groups, also unchanged: who joined, reloaded or logged in since
+-- has it with their assignment
 function R.SendBuffs(raid, done)
   if not has(C_ChatInfo, "SendAddonMessage") then return end
   Ord.bfNr = (Ord.bfNr or 0) + 1
