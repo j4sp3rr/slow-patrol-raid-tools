@@ -281,6 +281,12 @@ function V.TakeMark(id, on, at, by)
   return true
 end
 
+-- {on, at, by} as it came from an officer or the website; nil without one, and for one from before marks had a name
+function V.MarkOf(id)
+  local m = db.roll and db.roll[id]
+  return type(m) == "table" and m or nil
+end
+
 -- every mark, by item: {{item, on, at, by}}
 function V.Marks()
   local out = {}

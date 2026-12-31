@@ -1432,6 +1432,14 @@ local function pick(list)
   return list[1]
 end
 
+-- what a line says it costs. Roll or Pass says so: "0 GP" is for a price of 0
+local function priceWords(x)
+  local v = x.vote
+  if v and v.tiers[1].key == "roll" or not v and V.RollOnly(x.item) then return "Roll or Pass" end
+  local price = v and v.price or known(x.item)
+  return price and price .. " GP"
+end
+
 -- what the two fields hold for a line, or what they would
 local function fields(x)
   local price = not V.RollOnly(x.item) and x.vote and x.vote.price > 0 and x.vote.price or known(x.item)
@@ -1654,11 +1662,10 @@ local function paintList(list)
     end
     local room = right - 46 - 6
     local wide = math.min(math.max(U.Width(x.top, T.body), U.Width(x.bottom or "", T.small)), room - 110)
-    local price = x.vote and x.vote.price or known(x.item)
     l.name:SetWidth(room - wide - 6)
     l.name:SetText(fit(x.name, room - wide - 6))
     l.sub:SetWidth(room - wide - 6)
-    l.sub:SetText(fit(join(slotWords(x.item), price and price .. " GP", x.time), room - wide - 6, T.small))
+    l.sub:SetText(fit(join(slotWords(x.item), priceWords(x), x.time), room - wide - 6, T.small))
     U.Ink(l.sub, x.urgent and T.red or x.time and x.time:find("^!") and T.amber or T.why)
     l.pick:SetWidth(room - wide - 6)
     for _, part in ipairs({ { l.top, x.top, y + 5, T.body }, { l.bottom, x.bottom or "", y + 24, T.small } }) do
@@ -1938,7 +1945,7 @@ local function paintItem(x, notes)
   -- the fields are hidden only where this page has none: a hidden box loses the cursor, and this runs every second of a vote
   if not typing then win.field.holder:Hide() end
   if typing or not x or x.kind ~= "bags" then win.price.holder:Hide() win.secs.holder:Hide() end
-  local hide = { win.head, win.sentence, win.priceL, win.gpL, win.secsL, win.sL, win.warning,
+  local hide = { win.head, win.sentence, win.priceL, win.gpL, win.secsL, win.sL, win.warning, win.marked,
     win.label, win.scroll2, win.footer, win.pickElse, win.ask, win.addIt, win.takeOff, win.decline, win.left_out, win.everybody,
     win.voting.track, win.voting.fill, win.voting.time, win.voting.count, win.listFoot, win.roll }
   showAll(hide, false)
@@ -1958,7 +1965,7 @@ local function paintItem(x, notes)
   if not x then return end
   local left = x.urgent and x.time .. " to trade" or nil  -- under an hour: in red and in words
   U.Ink(win.head, left and T.red or T.label)
-  local headWords = join(x.name, left, slotWords(x.item), (x.kind == "closed" or x.kind == "unwanted") and x.vote and x.vote.price .. " GP" or nil)
+  local headWords = join(x.name, left, slotWords(x.item), (x.kind == "closed" or x.kind == "unwanted") and x.vote and priceWords(x) or nil)
   local state_ = x.kind == "vote" and (V.Locked() and "vote paused" or "vote open") or x.kind == "closed" and "vote closed"
     or x.kind == "bags" and x.top or x.kind == "unwanted" and "nobody wanted it" or nil
   set(win.head, fit(join(headWords, state_), WIDE - 2 * T.pad), T.pad, ITEMTOP + 4)
@@ -1992,6 +1999,13 @@ local function paintItem(x, notes)
       win.roll.item, win.roll.checked = x.item, roll
       show(win.roll.mark, roll)
       win.roll:Show()
+      local m = roll and V.MarkOf(x.item)
+      if m and m.on and m.by and m.by ~= "" then  -- under the box, so that a token another officer ticked is not given away unseen
+        win.marked:ClearAllPoints()
+        win.marked:SetPoint("TOPRIGHT", win.roll:GetParent(), "TOPLEFT", WIDE - T.pad, -(ITEMTOP + 114))
+        win.marked:SetText("Marked by " .. m.by .. ", " .. (date("%d %b", m.at):gsub("^0", "")))
+        win.marked:Show()
+      end
     end
     win.price:SetEnabled(not roll)  -- it has no say then: it shows the 0 it will be
     U.Ink(win.price, roll and T.why or T.white)
@@ -2576,6 +2590,7 @@ local function build()
   U.On(win.field, "OnEscapePressed", function(self) self:ClearFocus() end)
   win.warning = U.Text(now, T.small, T.amber)
   win.warning:SetWidth(WIDE - 2 * T.pad)
+  win.marked = U.Text(now, T.small, T.why)
   win.acts = {}
   for i = 1, 4 do
     win.acts[i] = U.Button(now, "-", function(self)
