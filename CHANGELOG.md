@@ -1,3 +1,7 @@
+# 1.2.2
+
+- A tank order saved on an earlier raid night no longer replaces tonight's turns from the website
+
 # 1.2.1
 
 **Recruit**

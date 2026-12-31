@@ -72,7 +72,7 @@ function R.Parse(s)
     B = function(f)
       local name = Text.Clean(f[2])
       if not raid or name == "" then return end
-      boss, variant = { name = name, variants = {} }, nil
+      boss, variant = { name = name, variants = {}, night = data.date ~= "" and data.date or nil }, nil
       if name ~= BUFFS then raid.bosses[#raid.bosses + 1] = boss end
       return true
     end,
@@ -288,9 +288,19 @@ function R.Entry(x)
   return type(x) == "table" and x or nil
 end
 
+-- a saved order counts for the night it was made for, as on the website: an older one stays saved and decides nothing. entry.night: the date of the
+-- groups it was made with; without it (saved or sent by 1.2.1 and older) the day it was made, or the day before up to 6 in the morning
+function R.ForNight(entry, night)
+  if not night then return true end  -- a text without a date
+  if entry.night then return entry.night == night end
+  local at = entry.at
+  return at ~= nil and (date("%Y-%m-%d", at) == night or date("%Y-%m-%d", at - 6 * 3600) == night)
+end
+
 function R.Saved(boss, saved, chars)
   local forBoss = type(saved) == "table" and saved[boss.name]
-  return type(forBoss) == "table" and R.Entry(forBoss[R.Key(boss, chars)]) or nil
+  local entry = type(forBoss) == "table" and R.Entry(forBoss[R.Key(boss, chars)])
+  return entry and R.ForNight(entry, boss.night) and entry or nil
 end
 
 -- the variant to use and whether it is the saved order: only for the same tanks on the same boss; saved = {boss = {key = R.Entry}}
@@ -1137,9 +1147,9 @@ function R.Orders(saved, raidType, there, kind, than)
       for name in key:gmatch("[^|]+") do all = all and there[name] end
       local theirs = than and than[boss] and than[boss][key]
       if entry and all and not (theirs and theirs >= (entry.at or 0)) then
-        -- the order is an eighth field: an older addon reads seven
+        -- the order is an eighth field and its night a ninth: an older addon reads seven or eight
         out[#out + 1] = table.concat({ "O", boss, (key:gsub("|", ",")), entry.main or "", entry.at or 0, entry.by == "agreed" and "a" or "l", entry.cost or "?" }, ";")
-          .. (entry.order and ";" .. table.concat(entry.order, ",") or "")
+          .. ((entry.order or entry.night) and ";" .. table.concat(entry.order or {}, ",") or "") .. (entry.night and ";" .. entry.night or "")
       end
     end
   end
@@ -1159,7 +1169,7 @@ function R.ReadOrders(text, latest)
     local order = commas(f[8] or "")
     out[#out + 1] = { boss = f[2], key = table.concat(names, "|"), entry = { main = f[4] ~= "" and f[4] or nil, at = at > 0 and at or nil,
       by = f[6] == "a" and "agreed" or "leader", cost = f[7] ~= "?" and f[7] or nil,
-      order = R.Full(order, names) and order[1] == f[4] and order or nil } }
+      order = R.Full(order, names) and order[1] == f[4] and order or nil, night = (f[9] or ""):match("^%d%d%d%d%-%d%d%-%d%d$") } }
   end
   return kind, raidType, out
 end
@@ -2044,7 +2054,7 @@ local function save(raidType, boss, order, site, by, costs)
   local key = table.concat(names, "|")
   local before = R.Entry(all[boss][key])  -- always newer than what it replaces: another raid leader's addon takes the newest
   all[boss][key] = { main = main, at = math.max(now(), before and before.at and before.at + 1 or 0), by = by, cost = main and table.concat(costs, ",") or nil,
-    order = main and other and Ord.copyOf(order) or nil }
+    order = main and other and Ord.copyOf(order) or nil, night = data and data.type == raidType and data.date ~= "" and data.date or nil }
 end
 
 local function myRank() return (select(3, read())) end
@@ -2299,6 +2309,8 @@ function Ord.setAll(order)
   local s = yours()
   if not s then return end
   db.all[data.type] = order
+  db.allNight = db.allNight or {}
+  db.allNight[data.type] = data.date
   for _, b in ipairs(s.raid.bosses) do
     if #b.variants > 1 and not b.one then
       local at = R.Places(b, R.Saved(b, db.tanks[data.type], s.chars), s.chars)
@@ -2307,6 +2319,11 @@ function Ord.setAll(order)
     end
   end
   if tk.ask and tk.ask.type == data.type and myRank() > 0 then changed(true) else R.Paint() end
+end
+
+-- the order of all tanks, on the night it was set for
+function Ord.allOrder()
+  return (data.date == "" or (db.allNight or {})[data.type] == data.date) and db.all[data.type] or nil
 end
 
 -- one word about a boss's order
@@ -2319,7 +2336,7 @@ function Ord.orderWord(s, boss, places)
   end
   local entry = R.Saved(boss, db.tanks[data.type], s.chars)
   if entry and entry.by == "agreed" and entry.main then return color(GREEN, "agreed"), entry.at end
-  local all, site = not boss.one and db.all[data.type], R.Site(boss, s.chars)
+  local all, site = not boss.one and Ord.allOrder(), R.Site(boss, s.chars)
   if all and R.Same(places, R.Only(all, places)) then return color(GREY, "like all bosses") end
   return (all or not R.Same(places, site)) and color(WHITE, "own order") or ""
 end
@@ -2444,7 +2461,8 @@ function Ord.tanks(s, shared)
     end
   end
   table.sort(list, function(a, b) return mains[a] > mains[b] or mains[a] == mains[b] and seen[a] < seen[b] end)
-  return db.all[data.type] and R.Only(db.all[data.type], list) or list
+  local all = Ord.allOrder()
+  return all and R.Only(all, list) or list
 end
 
 -- what the window shows a raid leader
