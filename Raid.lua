@@ -2266,11 +2266,23 @@ end
 
 -- with another raid leader in the raid the saved orders are exchanged first, so that the question holds the newest
 -- one: about the boss the bar is on, to the tanks of that boss
-local function askTanks(one)
+-- groups of an earlier night are still loaded: asked first. Tonight as for a saved order (R.ForNight); closed, nothing is asked
+function Ord.oldGroups(go)
+  local y, m, d = data.date:match("^(%d%d%d%d)%-(%d%d)%-(%d%d)$")
+  if not (y and ns.LootNight and ns.LootNight.Ask) or R.ForNight({ at = now() }, data.date) then return false end
+  local when = Ord.dayMonth(time({ year = tonumber(y), month = tonumber(m), day = tonumber(d), hour = 12 }))
+  Ord.asksOld = (Ord.asksOld or 0) + 1  -- a number of its own: closed with the cross, the next press asks at once
+  ns.LootNight.Ask("oldGroups", "old" .. Ord.asksOld, "These groups are of " .. when .. ", not tonight.", "Import tonight's groups first?",
+    { { "Ask anyway", function() U.Try({ go = go }, "go") end }, { "Open import", function() U.Try(ns.Hub, "Open", "import") end, true } }, "Ask tanks")
+  return true
+end
+
+local function askTanks(one, anyway)
   local s = yours()
   local no = reason("ask", s, one)
   if no then return tell(no) end
   if tour("Ask tanks would ask the tanks for the order") then return end
+  if not anyway and Ord.oldGroups(function() askTanks(one, true) end) then return end
   local listed = Ord.listed()
   local there, others = {}, false
   for _, m in ipairs((read())) do

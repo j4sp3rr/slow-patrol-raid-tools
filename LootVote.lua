@@ -511,6 +511,7 @@ local function pump()
     item.tries = (item.tries or 0) + 1
     if ok then
       queue:sent(GetTime())
+      if item.done then U.Try(item, "done") end
     elseif item.channel == "WHISPER" and item.tries >= WHISPER_TRIES then  -- gone: the rest for that player too
       queue:drop(function(x) return x.channel == "WHISPER" and x.target == item.target end)
     elseif item.tries >= TRIES then
@@ -527,10 +528,14 @@ local function send(item, key)
   if not pumping then pump() end
 end
 
-function V.Send(prefix, text, channel, target, key, low)  -- low: behind everything else
-  if V.fake then return V.fake.send(text, target) end
+function V.Send(prefix, text, channel, target, key, low, done)  -- low: behind everything else. done: the game took it
+  if V.fake then
+    V.fake.send(text, target)
+    if done then done() end
+    return
+  end
   if V.testing then V.missed = true return end  -- an answer to the others that waits until the test is over
-  if has(C_ChatInfo, "SendAddonMessage") then send({ prefix = prefix, text = text, channel = channel, target = target, low = low, calm = low }, key) end
+  if has(C_ChatInfo, "SendAddonMessage") then send({ prefix = prefix, text = text, channel = channel, target = target, low = low, calm = low, done = done }, key) end
 end
 
 function V.Say(text, channel)
@@ -1038,10 +1043,15 @@ function V.Wished(vote)
   local list = U.Try(V, "MyWish")
   if not list or L.Sole(vote.tiers[1].key) then return "" end
   local letter = list.items[vote.item]
-  return " \194\183 " .. (letter and "your list: " .. V.WishWord(letter, vote.tiers) or "not on your list")
+  return " \194\183 " .. (letter and "On your wish list: " .. V.WishWord(letter, vote.tiers) or "not on your list")
 end
 
--- where this player stands with a vote: words, colour; true: no room for the slot before them
+-- this player can press an answer and has not: the answers, the card's edge and the time bar are amber
+local function pressable(vote)
+  return not (vote.closed or vote.winner or vote.mine or vote.added or vote.out or V.Locked())
+end
+
+-- where this player stands with a vote: words, colour; true: no room for the slot before them; more words, plain; true: a tick before them
 local function standing(vote)
   local c, t = vote.check or {}, vote.mine and L.Tier(vote.tiers, vote.mine)
   local mine = myRow(vote)
@@ -1061,16 +1071,26 @@ local function standing(vote)
     return "passed for you: " .. reason .. wish, T.amber
   end
   if vote.auto and vote.mine == "pass" then return "passed for you: you cannot use this" .. wish, T.amber end
-  local words, hex = "you have not answered yet", T.amber
-  if vote.mine then words, hex = "your answer: " .. (t and t.label or "Pass") .. roll, T.label end
-  if not vote.closed then  -- what this player's own game says, last: it is the first to be cut
+  local own  -- what this player's own game says, last: it is the first to be cut
+  if not vote.closed then
     if vote.tiers[1].key == "need" then
-      local own = vote.k and not c.never and (c.code == "can" and "you can learn it" or c.code == "unknown" and (c.prof or "profession") .. " not checked")
-      if own then return (vote.mine and words or "not answered yet") .. wish .. " \194\183 " .. own, hex, true end
+      own = vote.k and not c.never and (c.code == "can" and "you can learn it" or c.code == "unknown" and (c.prof or "profession") .. " not checked")
     elseif V.Marked(vote.item) then
-      return (vote.mine and words or "not answered yet") .. wish .. " \194\183 marked unusable by the game", hex, true
+      own = "marked unusable by the game"
     end
   end
+  local after = own and " \194\183 " .. own or ""
+  local label = vote.mine and (t and t.label or "Pass")
+  if pressable(vote) then
+    local listed = wish:match("On your wish list: .+$")
+    return "! Not answered. Press an answer.", T.amber, own and true, (listed and listed .. "." or "") .. after
+  end
+  if vote.mine and vote.sent and not (vote.closed or V.Locked()) then
+    return "Your answer: " .. label .. ", sent" .. roll .. ".", T.green, own and true, "Press another to change it." .. after, true
+  end
+  local words, hex = "you have not answered yet", T.amber
+  if vote.mine then words, hex = "your answer: " .. label .. roll, T.label end
+  if own then return (vote.mine and words or "not answered yet") .. wish .. after, hex, true end
   return words .. wish, hex
 end
 
@@ -1175,11 +1195,13 @@ end
 local function paintCard(w)
   local vote = w.vote
   for _, f in ipairs(w.parts) do f:Hide() end
-  for _, b in ipairs(w.tiers) do b:Hide() end
   for _, b in ipairs(w.tiers) do
-    for _, edge in ipairs(b.ring) do edge:Hide() end
+    b:Hide()
+    b.tick:Hide()
   end
-  w.yours:Hide()
+  for _, edge in ipairs(w.edge) do edge:Hide() end
+  w.tick:Hide()
+  w.rest:Hide()
   if not vote then
     w.gone:SetText(w.words or "")
     w.gone:Show()
@@ -1199,20 +1221,46 @@ local function paintCard(w)
   local room = POP - x - T.pad - corner - (w.under:GetText() ~= "" and TIMEW + T.gap or 0)
   w.item:SetText(fit(V.ItemName(vote.item), POP - x - T.pad - corner - TIMEW - T.gap, T.body))
   local recipe, c = vote.tiers[1].key == "need", vote.check or {}
-  local words, hex, long = standing(vote)
+  local words, hex, long, rest, tick = standing(vote)
+  local press = pressable(vote)
+  local r, g, bl = U.RGB(press and T.amber or T.accent)
+  w.fill:SetColorTexture(r, g, bl, 1)
+  if press then
+    for _, edge in ipairs(w.edge) do edge:Show() end
+  end
   local list = U.Try(V, "MyWish")
   local off = list and 16 or 0
   w.track:SetPoint("TOPLEFT", 0, -96 - off)
   w.fill:SetPoint("TOPLEFT", 0, -96 - off)
   local slot = L.SlotOf(V.EquipLoc(vote.item))
   local kind = recipe and "Recipe" .. (c.prof and c.need and " \194\183 " .. c.prof .. " " .. c.need or "") or slot and L.SLOT_WORDS[slot] or ""
-  if long or list and U.Width(kind .. " \194\183 " .. words, T.small) > room then kind = "" end
-  kind = kind ~= "" and kind .. " \194\183 " or ""
+  local own = list and not (vote.closed and vote.winner)  -- with a wish list the card is taller: the words have a row to themselves
+  local mark = tick and 16 or 0
+  -- the words after the state are cut before the slot goes: it stays where it was when this player answers
+  local whole = mark + U.Width(kind .. " \194\183 " .. words, T.small)
+  if not own and (long or (list or rest) and whole > room) then kind = "" end
+  if kind ~= "" and not own then kind = kind .. " \194\183 " end
   w.slot:SetText(kind)
-  local at = x + (kind ~= "" and U.Width(kind, T.small) or 0)
-  w.answer:SetPoint("TOPLEFT", at, -24)
-  w.answer:SetText(fit(words, x + room - at, T.small))
+  local at = own and T.pad or x + (kind ~= "" and U.Width(kind, T.small) or 0)
+  local y, far = own and -42 or -24, own and POP - T.pad or x + room
+  if tick then
+    w.tick:ClearAllPoints()
+    w.tick:SetPoint("TOPLEFT", at, y)
+    w.tick:Show()
+    at = at + mark
+  end
+  w.answer:ClearAllPoints()
+  w.answer:SetPoint("TOPLEFT", at, y)
+  local said = fit(words, far - at, T.small)
+  w.answer:SetText(said)
   U.Ink(w.answer, hex)
+  at = at + U.Width(said, T.small) + U.Width(" ", T.small)
+  if rest and rest ~= "" and far - at > 30 then
+    w.rest:ClearAllPoints()
+    w.rest:SetPoint("TOPLEFT", at, y)
+    w.rest:SetText(fit((rest:gsub("^ \194\183 ", "\194\183 ")), far - at, T.small))
+    w.rest:Show()
+  end
   if vote.closed and vote.winner then
     local wide = POP - 2 * T.pad - (s and w.keep.need + T.gap or 0)
     local one, two, three = outcome(vote, wide)
@@ -1254,15 +1302,20 @@ local function paintCard(w)
       b:SetSize(wide, 40)
       b:ClearAllPoints()
       b:SetPoint("TOPLEFT", bx, -44 - off)
-      if list and not recipe and tier and list.items[vote.item] and tier.key == ns.Wish.KEYS[list.items[vote.item]] then
-        for _, edge in ipairs(b.ring) do edge:Show() end
-        w.yours:ClearAllPoints()
-        w.yours:SetPoint("TOPLEFT", bx, -45)
-        w.yours:SetSize(wide, 14)
-        w.yours:Show()
-      end
       bx = bx + wide + gap
-      U.Able(b, vote.closed and "The vote is closed" or V.Locked() and V.LOCK or nil, vote.mine == b.key)
+      local why = vote.closed and "The vote is closed" or V.Locked() and V.LOCK or nil
+      b.looks = press and T.alarm or T.button
+      U.Able(b, why, vote.mine == b.key)
+      if not why and vote.mine == b.key then
+        -- beside the word where there is room, else in the corner: the word stays where it was
+        b.tick:ClearAllPoints()
+        if U.Width(b:GetText(), T.body) + 30 <= wide then
+          b.tick:SetPoint("RIGHT", b.label, "LEFT", -2, 0)
+        else
+          b.tick:SetPoint("TOPLEFT", 2, -2)
+        end
+        b.tick:Show()
+      end
       b:Show()
     end
   end
@@ -1286,18 +1339,33 @@ end
 
 function V.Answer(vote, tier)
   if vote.closed or vote.out then return end
-  vote.mine = tier
+  vote.mine, vote.sent, vote.nr = tier, nil, (vote.nr or 0) + 1
   if vote.from == V.Me() then
     U.Try(V.master, "Answered", vote.id, vote.from, tier)
+    vote.sent = true
   else
+    local nr = vote.nr
     U.Try(V, "SendChoice", vote)
-    V.Send(VOTE, "A " .. vote.id .. " " .. tier, "WHISPER", vote.sender)
+    V.Send(VOTE, "A " .. vote.id .. " " .. tier, "WHISPER", vote.sender, nil, nil, function()
+      if vote.nr ~= nr then return end  -- an earlier answer: the newest one still waits
+      vote.sent = true
+      V.PaintVotes()
+    end)
   end
   V.PaintVotes()
 end
 
 -- a click on a card that has just come under the mouse, where the line of a vote that left stood, does nothing
 local function ready(w) return GetTime() >= (w.ready or 0) end
+
+-- the game's own green tick, as a picture: not every font has the sign
+local function tickMark(parent)
+  local t = parent:CreateTexture(nil, "OVERLAY")
+  t:SetTexture("Interface\\RaidFrame\\ReadyCheck-Ready")
+  t:SetSize(12, 12)
+  t:Hide()
+  return t
+end
 
 local function card(i)
   if pops[i] then return pops[i] end
@@ -1347,21 +1415,21 @@ local function card(i)
     b.label:SetPoint("CENTER", 0, 8)
     b.cost = U.Text(b, T.small, T.why)
     b.cost:SetPoint("CENTER", 0, -10)
-    -- white, never mint: mint is "chosen". Round the button of the list's choice
-    b.ring = {}
-    for i, side in ipairs({ { "TOPLEFT", "TOPRIGHT" }, { "BOTTOMLEFT", "BOTTOMRIGHT" }, { "TOPLEFT", "BOTTOMLEFT" }, { "TOPRIGHT", "BOTTOMRIGHT" } }) do
-      local edge = U.Solid(b, T.white, "OVERLAY")
-      edge:SetPoint(side[1])
-      edge:SetPoint(side[2])
-      if i > 2 then edge:SetWidth(2) else edge:SetHeight(2) end
-      edge:Hide()
-      b.ring[i] = edge
-    end
+    b.tick = tickMark(b)
     w.tiers[k] = b
   end
-  w.yours = U.Text(w, T.small, T.head)
-  w.yours:SetJustifyH("CENTER")
-  w.yours:SetText("your list")
+  w.tick = tickMark(w)
+  w.rest = U.Text(w, T.small, T.text)
+  -- the card's own edge, amber while this player has not answered
+  w.edge = {}
+  for i, side in ipairs({ { "TOPLEFT", "TOPRIGHT" }, { "BOTTOMLEFT", "BOTTOMRIGHT" }, { "TOPLEFT", "BOTTOMLEFT" }, { "TOPRIGHT", "BOTTOMRIGHT" } }) do
+    local edge = U.Solid(w, T.amber, "OVERLAY")
+    edge:SetPoint(side[1])
+    edge:SetPoint(side[2])
+    if i > 2 then edge:SetWidth(1) else edge:SetHeight(1) end
+    edge:Hide()
+    w.edge[i] = edge
+  end
   w.ask = U.Button(w, "This is incorrect", function() if ready(w) then V.Ask(w.vote) end end)
   w.ask.label:ClearAllPoints()
   w.ask.label:SetPoint("CENTER", 0, 8)
@@ -1693,7 +1761,7 @@ function V.PriceLine(tooltip, data)
   priceLine(tooltip, id)
   local list = U.Try(V, "MyWish")
   local word = list and list.items[id] and U.Try(V, "WishWord", list.items[id], V.Settings().tiers)
-  if word then tooltip:AddLine("Your list: " .. word, 1, 1, 1) end
+  if word then tooltip:AddLine("On your wish list: " .. word, 1, 1, 1) end
 end
 
 -- ---------------------------------------------------------------- who has the addon

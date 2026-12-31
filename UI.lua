@@ -55,6 +55,7 @@ end
 U.LOGO = "Interface\\AddOns\\SlowPatrolRaidTools\\textures\\logo.tga"
 U.LOGO_ROOM = ns.textures and 26 or 0
 
+U.RGB = rgb
 function U.Ink(text, hex) text:SetTextColor(rgb(hex)) end
 
 -- every handler goes through here, so that an error reaches the chat, and then whatever normally gets it

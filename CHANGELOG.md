@@ -1,6 +1,8 @@
 # 1.2.2
 
 - A tank order saved on an earlier raid night no longer replaces tonight's turns from the website
+- The loot vote no longer looks answered before you press: the answers are amber until you do, then it says your answer was sent
+- Ask tanks asks first when the loaded groups are of another night
 
 # 1.2.1
 
