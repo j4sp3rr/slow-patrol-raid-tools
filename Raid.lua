@@ -540,8 +540,9 @@ function R.Buffs(lines, o)
     if there(giver) then
       for _, x in ipairs(by[giver]) do
         if x.what == "" and x.text:find("Aura$") then
-          local g = o.groups[o.me]
-          if g and o.groups[giver] == g then around[#around + 1] = (swap[giver] and swap[giver][x.text] or x.text) .. " (" .. short(giver) .. ")" end
+          local g, aura = o.groups[o.me], swap[giver] and swap[giver][x.text] or x.text
+          -- a resistance aura reaches the whole raid, the others the giver's own group (as the website counts them)
+          if aura:find("Resistance Aura$") or g and o.groups[giver] == g then around[#around + 1] = aura .. " (" .. short(giver) .. ")" end
         elseif x.what ~= "" and x.what ~= "totems" and not seen[giver .. x.what] then
           if x.text == "everyone" or (", " .. x.text .. ", "):find(", " .. o.me .. ", ", 1, true) then
             seen[giver .. x.what], yours[#yours + 1] = true, x.what .. " (" .. short(giver) .. ")"
@@ -1577,20 +1578,23 @@ function R.Hash(names)
   return h
 end
 
--- kind "bf": enqueued slow, so jobs and groups never wait for it
 -- kind "bf", enqueued slow so jobs and groups never wait for it. With every Post and Groups, also unchanged: who joined, reloaded or logged in since
 -- has it with their assignment
-function R.SendBuffs(raid, done)
+-- the buff lines of these groups as addon messages
+function R.BuffMessages(raid, sess, nr)
   local names, lines = {}, {}
   for i, p in ipairs(raid.players) do names[i] = p.name end
   lines[1] = R.Hash(names)
   for _, line in ipairs(raid.buffs) do
     if line:sub(1, 3) ~= ">> " then lines[#lines + 1] = line end
   end
-  local words = R.Pack(table.concat(lines, "\n"), db.stamp or { made = data.made or 0, pasted = 0 })
+  return R.Chunks(R.Pack(table.concat(lines, "\n"), db.stamp or { made = data.made or 0, pasted = 0 }), sess, nr, "bf")
+end
+
+function R.SendBuffs(raid, done)
   if not has(C_ChatInfo, "SendAddonMessage") then return end
   Ord.bfNr = (Ord.bfNr or 0) + 1
-  enqueue("bf", R.Chunks(words, session, Ord.bfNr, "bf"), done, nil, true)
+  enqueue("bf", R.BuffMessages(raid, session, Ord.bfNr), done, nil, true)
 end
 
 function Ord.fresh(c) return type(c) == "table" and type(c.at) == "number" and now() - c.at < R.BUFFS_KEPT end
