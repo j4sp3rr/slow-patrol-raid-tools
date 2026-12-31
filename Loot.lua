@@ -393,7 +393,7 @@ local function best(rows)
   return most, who
 end
 
--- the highest roll; among equals, their tie rolls in turn. -> winner, roll, runner-up's roll;
+-- the highest roll; among equals, their tie rolls in turn. -> winner, roll, runner-up's roll, nil, how many reroll rounds;
 -- or nil, nil, nil, those who have to roll again and for the how manyeth time
 local function top(rows)
   local most, left = best(rows)
@@ -420,7 +420,7 @@ local function top(rows)
     end
     left = keep
   end
-  return left[1], most, second
+  return left[1], most, second, nil, level
 end
 
 -- Who wins. rows: L.Rows. Returns
@@ -430,6 +430,7 @@ end
 --   need     {{name, range, again}}: rolls still to come before there is a winner; again = which tie roll
 --   roll     on a pug night, the first chat line: who the rolls gave the item to
 --   crafter  the line of a winner who won as guild crafter
+--   reroll   {winner's, next best} of the last reroll, when one decided it: the first rolls were equal
 -- A recipe vote has v.profession (its name), and the rows of the guild crafters have craft = {group, count}
 function L.Decide(v, rows)
   local out = { need = {} }
@@ -448,6 +449,10 @@ function L.Decide(v, rows)
   local function need(r, range, again)
     if again then v.want[r.name] = again end
     out.need[#out.need + 1] = { name = r.name, range = range, again = again }
+  end
+  local function rerolled(level, most, second)
+    if level > 0 then out.reroll = { most, second } end
+    return level > 0
   end
   local function tied(list, level)
     for _, r in ipairs(list) do need(r, r.range, level) end
@@ -473,8 +478,9 @@ function L.Decide(v, rows)
       if #out.need > 0 then return out end
       local guildRoll = best(against)
       if not guildRoll or pugRoll > guildRoll then
-        local won, _, _, missing, level = top(pugs)
+        local won, most, second, missing, level = top(pugs)
         if not won then return tied(missing, level) end
+        rerolled(level, most, second)
         out.winner = won
         out.why = (main and "Highest main-spec roll" or "Highest off-spec roll") .. " \194\183 no GP"
         out.roll = guildRoll and ("%s %d beats guild %d: %s wins."):format(out.winner.name, pugRoll, guildRoll, out.winner.name)
@@ -515,7 +521,7 @@ function L.Decide(v, rows)
       if #out.need > 0 then return out end
       local won, most, second, missing, level = top(left)
       if not won then return tied(missing, level) end
-      left, step = { won }, (", roll %d beats %d"):format(most, second)
+      left, step = { won }, (rerolled(level, most, second) and ", reroll %d beats %d" or ", roll %d beats %d"):format(most, second)
     end
     out.winner, out.crafter = left[1], "Guild crafter for " .. v.profession .. step
     out.why = out.roll and "Stays in the guild \194\183 " .. out.crafter or out.crafter
@@ -537,7 +543,9 @@ function L.Decide(v, rows)
     if not won then return tied(missing, level) end
     out.winner = won
     if #group > 1 then
-      why = mode == "roll" and ("Roll %d beats %d"):format(most, second) or ("Tie at %.2f: roll %d beats %d"):format(won.pr, most, second)
+      local again = rerolled(level, most, second)
+      why = mode == "roll" and (again and "Reroll %d beats %d" or "Roll %d beats %d"):format(most, second)
+        or (again and "Tie at %.2f: reroll %d beats %d" or "Tie at %.2f: roll %d beats %d"):format(won.pr, most, second)
     end
   else
     out.winner = group[1]

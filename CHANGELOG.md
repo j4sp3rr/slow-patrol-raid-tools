@@ -17,6 +17,7 @@
 **Loot**
 - Shards, the owl statuette and other things nobody can wear are voted on with **Roll** or **Pass**: the highest roll wins, for 0 GP. No price to type
 - Raid control has a box **Roll or Pass** for any item not put up yet. It is remembered for that item; a price typed beside it no longer changes the kind
+- A tie that is rolled again shows on the winner cards as the **reroll** with its numbers. A card says one roll beats another only when it really is higher
 
 **Fixes**
 - Once you import the groups of a new raid, Overview and the tab Night show that raid, not the last one; the last raid stays one click away on Overview

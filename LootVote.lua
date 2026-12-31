@@ -375,7 +375,7 @@ function V.TokenLike(id)
   if not lines[1] or type(ITEM_CLASSES_ALLOWED) ~= "string" then return true end
   local p = pattern(ITEM_CLASSES_ALLOWED)
   for _, l in ipairs(lines) do
-    if l.text:match(p) then return true end
+    if l.text == RETRIEVING_ITEM_INFO or l.text:match(p) then return true end
   end
   return false
 end
@@ -1015,35 +1015,49 @@ local function paintTime(w)
   w.under:SetText(paused and s .. "s left" or d and countdown(d) or "")
 end
 
--- the two lines of a card whose vote has a winner: who won, then who else wanted it
+-- the lines of a card whose vote has a winner: who won, then who else wanted it. Where the roll does not fit behind the winner,
+-- it has the second line to itself and who else wanted it the third
 local function outcome(vote, wide)
   local win, me = vote.winner, V.Me()
   local t, has_it = L.Tier(vote.tiers, win.tier), nil
-  local rows, top, tie, also, passed = V.Rows(vote), nil, nil, {}, 0
+  local rows, top, also, passed = V.Rows(vote), nil, {}, 0
   for _, r in ipairs(rows) do
     if r.name == win.name then top = r end
   end
   for _, r in ipairs(rows) do
     if r.name ~= win.name then
-      if top and not tie and r.word == top.word and r.pr and r.pr == top.pr and r.roll and top.roll and top.roll > r.roll then tie = r end
       if r.word == "Pass" then passed = passed + 1 else also[#also + 1] = { r.name == me and "you" or r.name, r.word, r.name } end
     end
   end
   local one = "Winner " .. win.name .. (t and (" \194\183 %s \194\183 %d GP"):format(t.label, win.gp) or " (pug)")
-  if t and t.key == "roll" then  -- Roll or Pass: the dice alone decide, a priority is never named
-    local next_
-    for _, r in ipairs(rows) do
-      if r.name ~= win.name and r.word == (top and top.word) and r.roll and (not next_ or r.roll > next_) then next_ = r.roll end
+  -- what decided, when rolls did; "beats" only for a roll that really is higher. The result carries the first rolls only:
+  -- vote.reroll is nil when the loot master did not say (1.2.0), false when an officer picked among equal ones
+  local rolled
+  local re, roll_or_pass = vote.reroll, t and t.key == "roll"
+  local dice = not t or t.mode == "roll"  -- a pug, or a tier the dice alone decide
+  local mine, next_, equal = top and top.roll, nil, false  -- next_: the best of the others it is measured against
+  for _, r in ipairs(rows) do
+    if r.name ~= win.name and top and r.word == top.word and r.roll then
+      if (roll_or_pass or r.pr and r.pr == top.pr) and (not next_ or r.roll > next_) then next_ = r.roll end
+      if dice and r.roll == mine then equal = true end
     end
-    if top and top.roll then one = one .. " \194\183 roll " .. top.roll .. (next_ and " beats " .. next_ or "") end
-  elseif tie then
-    one = one .. (" \194\183 tie at %.2f: roll %d beats %d"):format(top.pr, top.roll, tie.roll)
   end
+  equal = mine and (equal or next_ == mine) and not (next_ and next_ > mine)
+  local at = not dice and next_ and ("tie at %.2f: "):format(top.pr) or ""
+  if re then rolled = at .. ("reroll %d beats %d"):format(re[1], re[2])
+  elseif roll_or_pass and (not mine or top.word ~= t.label) or next_ and (not mine or next_ > mine) or equal and re == false and roll_or_pass then
+    rolled = "given by an officer"
+  elseif equal then
+    if re == nil then rolled = at .. "won after a reroll" end
+  elseif next_ then rolled = at .. ("roll %d beats %d"):format(mine, next_)
+  elseif roll_or_pass then rolled = "roll " .. mine end
   if win.name == me then
     local holder = U.Try(V.hand, "Holder", vote.item)
     one = one .. " \194\183 you won it"
     if type(holder) == "string" and holder ~= me then has_it = holder .. " has it for you." end
   end
+  local own  -- the roll after "you won it"; on a line of its own rather than cut
+  if rolled and U.Width(one .. " \194\183 " .. rolled, T.small) <= wide then one = one .. " \194\183 " .. rolled else own = rolled end
   one = fit(one, wide, T.small):gsub(win.name:gsub("%p", "%%%0"), function() return V.Color(win.name) end, 1)
   local tail = passed > 0 and passed .. " passed" or nil
   local shown = #also
@@ -1058,7 +1072,8 @@ local function outcome(vote, wide)
     return has_it and has_it .. (words ~= "" and " \194\183 " or "") .. words or words
   end
   while shown > 0 and U.Width(line(shown), T.small) > wide do shown = shown - 1 end
-  return one, line(shown, true)
+  if own then return one, own, line(shown, true) end
+  return one, line(shown, true), ""
 end
 
 local closer
@@ -1112,11 +1127,13 @@ local function paintCard(w)
   U.Ink(w.answer, hex)
   if vote.closed and vote.winner then
     local wide = POP - 2 * T.pad - (s and w.keep.need + T.gap or 0)
-    local one, two = outcome(vote, wide)
+    local one, two, three = outcome(vote, wide)
     w.line1:SetText(one)
     w.line2:SetText(two)
+    w.line3:SetText(three)
     w.line1:Show()
     w.line2:Show()
+    w.line3:Show()
     if s then
       w.keep:Show()
       U.Able(w.keep, nil, s.keep)
@@ -1267,6 +1284,8 @@ local function card(i)
   w.line1:SetPoint("TOPLEFT", T.pad, -46)
   w.line2 = U.Text(w, T.small, T.label)
   w.line2:SetPoint("TOPLEFT", T.pad, -66)
+  w.line3 = U.Text(w, T.small, T.label)
+  w.line3:SetPoint("TOPLEFT", T.pad, -82)
   w.keep = U.Button(w, "Keep", function()
     local s = w.vote and shut[w.vote]
     if not s then return end
@@ -1281,7 +1300,7 @@ local function card(i)
   w.fill = U.Solid(w, T.accent, "OVERLAY")
   w.fill:SetPoint("TOPLEFT", 0, -96)
   w.fill:SetSize(1, 4)
-  w.parts = { w.item, w.slot, w.answer, w.icon, w.hover, w.time, w.under, w.ask, w.line1, w.line2, w.keep, w.gone, w.track, w.fill }
+  w.parts = { w.item, w.slot, w.answer, w.icon, w.hover, w.time, w.under, w.ask, w.line1, w.line2, w.line3, w.keep, w.gone, w.track, w.fill }
   pops[i] = w
   return w
 end
@@ -1470,7 +1489,7 @@ function V.Part(vote, what)
   for i = 1, count do
     local w = pops[i]
     if w.vote == vote then
-      if what == "results" then return { w.line1, w.line2 }, w, true end
+      if what == "results" then return { w.line1, w.line2, w.line3 }, w, true end
       local out = {}
       for _, b in ipairs(w.tiers) do
         if b:IsShown() then out[#out + 1] = b end
@@ -1802,6 +1821,13 @@ function V.Went(item, how)
   end
 end
 
+-- told: "<won> <lost>" of the deciding reroll, or "-": an officer picked among equal first rolls
+function V.Reroll(id, from, told)
+  local vote = find(id, from)
+  local won, lost = told:match("^(%d+) (%d+)$")
+  if vote then vote.reroll = won and { tonumber(won), tonumber(lost) } or false end
+end
+
 function V.Won(id, from, name, tier, gp)
   local vote = find(id, from)
   if vote then vote.winner = { name = name, tier = tier, gp = gp } V.PaintVotes() end
@@ -1931,6 +1957,8 @@ local function voteMessage(text, channel, sender)
   if closed then return V.Closed(closed, from) end
   local rid, rows = L.ReadResult(text)
   if rid then return V.Results(rid, from, rows) end
+  local yid, told = text:match("^Y (%S+) ([%d %-]+)$")
+  if yid then return V.Reroll(yid, from, told) end
   local wid, winner, wtier, gp = text:match("^W (%S+) (.+) ([%w_]+) (%d+)$")
   if wid then return V.Won(wid, from, winner, wtier, tonumber(gp)) end
   local nid, n, of = text:match("^N (%S+) (%d+) (%d+)$")

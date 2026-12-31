@@ -1018,6 +1018,19 @@ function M.Award(v, name, tierKey, why)
   local reason, crafter = mine and d.why or nil, mine and d.crafter or nil
   e = V.Create(e)
   v.awarded = { name = name, tier = e.tier, gp = gp, id = e.id, why = reason }
+  -- before "W": what the cards need beyond the first rolls. The numbers of the reroll that decided, or "-" when the
+  -- first rolls were equal and an officer picked. A 1.2.0 client knows no "Y" and drops it
+  local re = d.winner and d.winner.name == name and d.reroll
+  local told = re and re[1] .. " " .. re[2]
+  if not told and r and r.roll then
+    for other, o in pairs(v.answers) do
+      if other ~= name and o.roll == r.roll then told = "-" end
+    end
+  end
+  if told then
+    V.Send(VOTE, "Y " .. v.id .. " " .. told, "RAID")
+    V.Reroll(v.id, V.Me(), told)
+  end
   V.Send(VOTE, ("W %s %s %s %d"):format(v.id, name, e.tier, gp), "RAID")
   V.Won(v.id, V.Me(), name, e.tier, gp)
   local which = v.quiet and v.name .. ": " or ""  -- the item is named when chat did not yet, and as soon as more than one is waiting
