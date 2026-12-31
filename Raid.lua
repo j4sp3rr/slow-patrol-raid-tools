@@ -1175,6 +1175,7 @@ function R.ReadOrders(text, latest)
 end
 
 -- the text for the website and how many orders are in it. names: {character = true} of tonight; day(time) -> YYYY-MM-DD
+-- The date is the night the order was made for, which the website compares with its own; an entry without one: the day it was made
 function R.Export(saved, raidType, names, day)
   local out = {}
   for boss, orders in pairs(saved) do
@@ -1189,7 +1190,7 @@ function R.Export(saved, raidType, names, day)
         if entry and name ~= entry.main then others[#others + 1] = name end
       end
       if entry and entry.main and all and #others > 0 then
-        out[#out + 1] = table.concat({ boss, entry.main, table.concat(others, ","), entry.at and day(entry.at) or "", entry.by }, ";")
+        out[#out + 1] = table.concat({ boss, entry.main, table.concat(others, ","), entry.night or entry.at and day(entry.at) or "", entry.by }, ";")
       end
     end
   end
