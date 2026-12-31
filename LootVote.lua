@@ -1043,7 +1043,7 @@ function V.Wished(vote)
   local list = U.Try(V, "MyWish")
   if not list or L.Sole(vote.tiers[1].key) then return "" end
   local letter = list.items[vote.item]
-  return " \194\183 " .. (letter and "On your wish list: " .. V.WishWord(letter, vote.tiers) or "not on your list")
+  return " \194\183 " .. (letter and "Wish list: " .. V.WishWord(letter, vote.tiers) or "not on your list")
 end
 
 -- this player can press an answer and has not: the answers, the card's edge and the time bar are amber
@@ -1082,7 +1082,7 @@ local function standing(vote)
   local after = own and " \194\183 " .. own or ""
   local label = vote.mine and (t and t.label or "Pass")
   if pressable(vote) then
-    local listed = wish:match("On your wish list: .+$")
+    local listed = wish:match("Wish list: .+$")
     return "! Not answered. Press an answer.", T.amber, own and true, (listed and listed .. "." or "") .. after
   end
   if vote.mine and vote.sent and not (vote.closed or V.Locked()) then
@@ -1761,7 +1761,7 @@ function V.PriceLine(tooltip, data)
   priceLine(tooltip, id)
   local list = U.Try(V, "MyWish")
   local word = list and list.items[id] and U.Try(V, "WishWord", list.items[id], V.Settings().tiers)
-  if word then tooltip:AddLine("On your wish list: " .. word, 1, 1, 1) end
+  if word then tooltip:AddLine("Wish list: " .. word, 1, 1, 1) end
 end
 
 -- ---------------------------------------------------------------- who has the addon

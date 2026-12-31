@@ -421,7 +421,7 @@ local CHAPTERS = {
         V.CloseVotes()
         U.Try(V.hand, "Hide")
       end },
-    { new = 4, words = "**On your wish list** says what you chose on the website. Nothing is pressed for you: the answers stay amber until you click one.",
+    { new = 4, words = "**Wish list:** says what you chose on the website. Nothing is pressed for you: the answers stay amber until you click one.",
       small = "To get your list in: on the website, Your page, Copy for the addon. Then type /sp, open **Import** and paste. In a raid with an officer it comes by itself. To see it: page Loot, **Show my list**.",
       at = "pop", show = function(again)
         V.CloseVotes()
