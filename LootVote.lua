@@ -1048,7 +1048,7 @@ local function outcome(vote, wide)
   elseif roll_or_pass and (not mine or top.word ~= t.label) or next_ and (not mine or next_ > mine) or equal and re == false and roll_or_pass then
     rolled = "given by an officer"
   elseif equal then
-    if re == nil then rolled = at .. "won after a reroll" end
+    if re == nil then rolled = "won after a tie" end  -- an officer may have picked: no more is claimed
   elseif next_ then rolled = at .. ("roll %d beats %d"):format(mine, next_)
   elseif roll_or_pass then rolled = "roll " .. mine end
   if win.name == me then

@@ -1539,7 +1539,9 @@ local function share(s, told_)
   if inside or s.rank == 0 or ns.LootVote and ns.LootVote.testing and ns.LootVote.fake then return after() end
   shareNr = shareNr + 1
   local nr = shareNr
-  local function failed(why) note(nr, function() return "Own assignments not sent: " .. why end) end
+  local lost  -- the buffs did not go either: a locked chat drops all that waits, and the one line says it for both
+  local function failed(why) note(nr, function() return (lost and "Own assignments and buffs not sent: " or "Own assignments not sent: ") .. why end) end
+  local own = true  -- the assignments are out or on their way
   if not has(C_ChatInfo, "SendAddonMessage") then
     if not toldNoSend then failed("not available in this game version") end
     toldNoSend = true
@@ -1548,13 +1550,18 @@ local function share(s, told_)
   local text = R.Share(s.raid, s.boss and s.boss.name or data.title, s.variant, s.want, presentAlts(s))
   enqueue("own", R.Chunks(text, session, nr), function(why)
     if why then
+      own = false
       failed(why)
       return after()
     end
     after(text)
     note(nr, countUsers)
   end)
-  R.SendBuffs(s.raid)
+  R.SendBuffs(s.raid, function(why)
+    if not why then return end
+    lost = true
+    if own then note(nr, function() return "Buffs not sent: " .. why end) end
+  end)
 end
 
 -- ---- the buffs for everybody's own window: the website's usual lines, in a message of their own behind all else (what a boss changes travels with
@@ -1573,7 +1580,7 @@ end
 -- kind "bf": enqueued slow, so jobs and groups never wait for it
 -- kind "bf", enqueued slow so jobs and groups never wait for it. With every Post and Groups, also unchanged: who joined, reloaded or logged in since
 -- has it with their assignment
-function R.SendBuffs(raid)
+function R.SendBuffs(raid, done)
   local names, lines = {}, {}
   for i, p in ipairs(raid.players) do names[i] = p.name end
   lines[1] = R.Hash(names)
@@ -1583,7 +1590,7 @@ function R.SendBuffs(raid)
   local words = R.Pack(table.concat(lines, "\n"), db.stamp or { made = data.made or 0, pasted = 0 })
   if not has(C_ChatInfo, "SendAddonMessage") then return end
   Ord.bfNr = (Ord.bfNr or 0) + 1
-  enqueue("bf", R.Chunks(words, session, Ord.bfNr, "bf"), function() end, nil, true)
+  enqueue("bf", R.Chunks(words, session, Ord.bfNr, "bf"), done, nil, true)
 end
 
 function Ord.fresh(c) return type(c) == "table" and type(c.at) == "number" and now() - c.at < R.BUFFS_KEPT end
