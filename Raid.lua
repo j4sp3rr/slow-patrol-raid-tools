@@ -1624,10 +1624,10 @@ function Ord.buffMessage(text, from)
 end
 
 -- the buffs for an own assignment (got: R.Mine's), from these lines
-function Ord.buffsOf(got, lines, back)
+function Ord.buffsOf(got, lines, back, all)  -- all: as if everybody were here
   local members, hidden = read()
   local here
-  if hidden == 0 then
+  if hidden == 0 and not all then
     here = {}
     for _, m in ipairs(members) do here[m.name] = true end
     for alt, name in pairs(got.alts or {}) do
@@ -2972,16 +2972,17 @@ function Ord.barNotes(s)
 end
 
 -- your assignment on the boss the bar is on, from your own copy of the groups: group and up to three lines; what does not fit comes back too
-function Ord.barMine(s, wide)
+-- all: what it could say with everybody here, `last` the assignment of the boss before; its third result goes there for the next one
+function Ord.barMine(s, wide, all, last)
   local name = me()
   if not (s and s.boss and name) then return end
   local here = {}
-  for _, m in ipairs((read())) do here[m.name] = true end
-  local got = R.Mine(R.Share(s.raid, s.boss.name, s.variant, s.want, presentAlts(s)), name, here)
+  for _, m in ipairs(all and {} or (read())) do here[m.name] = true end
+  local got = R.Mine(R.Share(s.raid, s.boss.name, s.variant, s.want, not all and presentAlts(s) or nil), name, here)
   if got == nil then return end
   if not got then return { color(GREY, "You are not in the groups") }, {} end
   local lines = { color(T.label, "You") .. "  " .. (got.group and "Group " .. got.group or "") .. (got.as and color(GREY, "  as " .. got.as) or "") }
-  local buffs = db.buffsFolded and {} or Ord.buffsOf(got, s.raid.buffs, Ord.backFrom(own, got))
+  local buffs = db.buffsFolded and {} or Ord.buffsOf(got, s.raid.buffs, Ord.backFrom(all and last or not all and own, got), all)
   for _, l in ipairs(got.lines) do
     if not (#buffs > 0 and l.label == "Buff") then lines[#lines + 1] = color(T.label, l.label) .. (l.text ~= "" and "  " .. l.text or "") end
   end
@@ -2993,7 +2994,7 @@ function Ord.barMine(s, wide)
     if i <= 4 then shown_[i] = long and fit((l:gsub("|cff%x%x%x%x%x%x", ""):gsub("|r", "")), wide, T.body) or l end
     if (i > 4 or long) and not (l == "" and #over == 0) then over[#over + 1] = l end
   end
-  return shown_, over
+  return shown_, over, got
 end
 
 -- the notes in a window of their own, as long as the bar is open; its cross puts them back on the bar
@@ -3485,15 +3486,25 @@ local function paintBar()
   local one = bar.says:GetStringHeight() or T.body
   bar.says:SetText("A\nA")
   local step = math.max(1, (bar.says:GetStringHeight() or 2 * one + 3) - one)  -- a line and the space under it
-  -- never lower than all your own lines and four lines of the boss's notes (none of them when they are elsewhere)
-  local mine_ = #(over or {}) > 0 and table.concat(over, "\n")
-  local need = 0
-  if mine_ then
-    bar.says:SetText(mine_)
-    need = (bar.says:GetStringHeight() or 0) + step - one
+  -- never lower than all your own lines and four lines of notes (none of those when the notes are elsewhere). Worked out once, for the boss
+  -- of the raid with the most lines of yours, so that the bar keeps its height from boss to boss: again only for new groups or when you
+  -- change its width or what it shows. Never taller than the screen
+  local key = s and table.concat({ tostring(s.raid), bar.wide, bar.cols, tostring(db.buffsFolded), me() or "" }, " ")
+  if key and key ~= bar.ownKey then
+    local worst, last, known = 0, nil, false
+    for _, name in ipairs(orderOf(s.raid)) do
+      local shown_, over_, got = Ord.barMine(look_at(s.raid, (bossOf(s.raid, name))), bar.wide - 20, true, last)
+      last, known = got, known or shown_ ~= nil
+      if over_ and #over_ > 0 then
+        bar.says:SetText(table.concat(over_, "\n"))
+        worst = math.max(worst, (bar.says:GetStringHeight() or 0) + step - one)
+      end
+    end
+    bar.ownKey, bar.ownNeed = known and key or nil, worst
   end
-  if not out and #says > 0 then need = need + 4 * step end
-  bar.lay.LEAST = math.max(bar.lay.LEAST, math.ceil(bar.lay.NOTES + BAR.EDGE + need - (step - one)))
+  local need = (s and bar.ownNeed or 0) + ((db.notesOff or db.notesOut) and 0 or 4 * step)
+  local _, room = U.Screen()
+  bar.lay.LEAST = math.max(bar.lay.LEAST, math.min(math.ceil(bar.lay.NOTES + BAR.EDGE + need - (step - one)), math.floor(room)))
   Ord.least = bar.lay.LEAST
   bar.says:SetText(words)
   local tall = R.Height()
