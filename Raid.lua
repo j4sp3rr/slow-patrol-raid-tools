@@ -2055,10 +2055,10 @@ function Ord.swapped(list, i, j)
   return out
 end
 
--- order, site: characters. main nil: the website's order again. The empty entry stays, so that another raid leader's older one does not bring it back
 -- the date of the groups loaded here, nil without one
 function Ord.night(raidType) return data and data.type == raidType and data.date ~= "" and data.date or nil end
 
+-- order, site: characters. main nil: the website's order again. The empty entry stays, so that another raid leader's older one does not bring it back
 -- night: the date of the groups the choice was made with. outcome: of a question, whose night may not be this player's
 local function save(raidType, boss, order, site, by, costs, night, outcome)
   local all = db.tanks[raidType] or {}
