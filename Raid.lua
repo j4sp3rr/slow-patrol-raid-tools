@@ -1484,6 +1484,12 @@ local function post(lines, rank, done)
   send(1)
 end
 
+-- true when the game took it
+function Ord.send(text, to)
+  local result = main.plain(C_ChatInfo.SendAddonMessage(PREFIX, text, to and "WHISPER" or "RAID", to))
+  return result == nil or result == true or result == 0  -- a yes or no in older clients, a number since
+end
+
 -- one addon message at a time; one that the game refuses is tried again, slower. The long text for another officer waits for all else,
 -- Recruit's line (slow = "last") for every officer's long text
 local function pump()
@@ -1500,8 +1506,7 @@ local function pump()
   local why = not IsInRaid() and "you are not in a raid group" or locked() and "chat is locked in a boss fight" or nil
   local ok = false
   if not why then
-    local result = main.plain(C_ChatInfo.SendAddonMessage(PREFIX, item.text, item.to and "WHISPER" or "RAID", item.to))
-    ok = result == nil or result == true or result == 0  -- a yes or no in older clients, a number since
+    ok = Ord.send(item.text, item.to)
     item.tries = (item.tries or 0) + 1
     if not ok and item.tries >= TRIES then why = "the game did not take them" end
   end
@@ -2215,9 +2220,14 @@ function Ord.sendAsk(one)
     ask.places[i] = places
   end
   -- the night goes in a message of its own, first: an addon up to 1.2.1 drops it, and the question it reads is as before. Past the queue, so
-  -- that the question leaves at once: behind it in the queue, a boss pulled straight after the press kept the question from the tanks
-  if ask.night and IsInRaid() and not locked() then C_ChatInfo.SendAddonMessage(PREFIX, VERSION .. ";tn;" .. session .. ";" .. tk.nr .. ";" .. ask.night, "RAID") end
-  enqueue("t", R.Chunks(text, session, tk.nr, "t"), function(why)
+  -- that the question leaves at once: behind it in the queue, a boss pulled straight after the press kept the question from the tanks. One the
+  -- game refuses goes in the queue after all, in front of the question, and is tried again with it
+  local out = R.Chunks(text, session, tk.nr, "t")
+  if ask.night then
+    local night = VERSION .. ";tn;" .. session .. ";" .. tk.nr .. ";" .. ask.night
+    if not (IsInRaid() and not locked() and Ord.send(night)) then table.insert(out, 1, night) end
+  end
+  enqueue("t", out, function(why)
     if not why then return end
     if tk.ask == ask then tk.ask = nil end
     R.Paint()
