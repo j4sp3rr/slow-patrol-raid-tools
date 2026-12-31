@@ -811,11 +811,11 @@ local function paintTonight(f)
   if guild and fresh then  -- the newest raid before today's, also a few hours after it
     local earlier = {}
     for id, e in pairs(c.entries) do
-      if e.night ~= day() then earlier[id] = e end
+      if fresh.old(e.t) then earlier[id] = e end
     end
     local votes = {}
     for _, v in ipairs(c.votes) do
-      if v.at and date("%Y-%m-%d", v.at - 6 * 3600) ~= day() then votes[#votes + 1] = v end
+      if v.at and fresh.old(v.at) then votes[#votes + 1] = v end
     end
     last = H.Last(earlier, votes, N and try(N, "Key"), c.now + 7 * 86400)
   elseif guild then
@@ -831,7 +831,8 @@ local function paintTonight(f)
     for _, v in ipairs(c.votes) do
       if v.at and not fresh.old(v.at) then votes[#votes + 1] = v end
     end
-    c.key, c.votes, c.kills, c.start = day(), votes, nil, nil  -- what tonight has of its own stays
+    -- in a raid group what tonight has of its own stays; outside one, today's date may still be the last raid's
+    c.key, c.votes, c.kills, c.start = V.InRaid() and day() or fresh.id, votes, nil, nil
   end
   if fresh and last then
     f.back:SetText(night and (select(2, plannedFor(fresh)) and "Back to tonight" or "Back to the next raid") or "Last raid: " .. dayWords(last.from) .. ", " .. last.bosses .. (last.bosses == 1 and " boss" or " bosses"))

@@ -993,7 +993,7 @@ function U.Scroll(parent)
     if range > 2 then bar:Show() else bar:Hide() s:SetVerticalScroll(0) end
   end)
   s:EnableMouseWheel(true)
-  U.On(s, "OnMouseWheel", function(_, delta) if bar:IsShown() then bar:SetValue(bar:GetValue() - delta * 40) end end)
+  U.On(s, "OnMouseWheel", function(_, delta) if bar:IsShown() then bar:SetValue(bar:GetValue() - delta * (s.step or 40)) end end)
   s.bar = bar
   return s
 end

@@ -465,7 +465,7 @@ function R.Olds(o)
   return out
 end
 
--- the buffs of one boss for one player: {{label, text}}. o: me, names (all of the raid), groups {name = group of this boss}, here {name = true}
+-- the buffs of one boss for one player: what you cast and what you get, lines for R.BuffWords. o: me, names (all of the raid), groups {name = group of this boss}, here {name = true}
 -- or nil, changes {name = {words}}, back {what the last boss replaced = true}
 function R.Buffs(lines, o)
   local players = {}
@@ -473,7 +473,8 @@ function R.Buffs(lines, o)
   local by, order = R.Givers(lines, players)
   local short, out, back = R.FirstNames({ players = players }), {}, o.back or {}
   local function there(n) return not o.here or o.here[n] end
-  local function add(label, words) if words ~= "" then out[#out + 1] = { label = label, text = words } end end
+  local cast, got_ = {}, {}
+  local function add(label, words) if words ~= "" then cast[#cast + 1] = { label = label, text = words } end end
   local swap = {}  -- [giver] = {[old] = gives}
   for name, list in pairs(o.changes or {}) do
     swap[name] = {}
@@ -515,19 +516,18 @@ function R.Buffs(lines, o)
   for _, b in ipairs(blessings) do
     if not b.all and (not most or b.n > most.n) then most = b end
   end
-  local parts, rest = {}, nil
+  local rest  -- the kind everybody else gets, said last
   for _, b in ipairs(blessings) do
-    if b.all then parts[#parts + 1] = b.what .. " on all"
+    if b.all then add(b.what, "everyone")
     elseif #b.names > 0 then
-      if b == most and lists > 1 and total == #o.names then rest = b.what .. " on the rest"
-      else parts[#parts + 1] = b.what .. ": " .. short(table.concat(b.names, ", ")) end
+      if b == most and lists > 1 and total == #o.names then rest = b.what
+      else add(b.what, short(table.concat(b.names, ", "))) end
     end
   end
-  parts[#parts + 1] = rest
-  add("You give", table.concat(parts, " \194\183 "))
-  add("Aura", table.concat(auras, ", "))
+  if rest then add(rest, "everyone else") end
+  add("Aura", (table.concat(auras, ", "):gsub(" Aura", "")))
   add("Totems", table.concat(totems, ", "))
-  add("Curse", table.concat(curses, ", "))
+  add("Curse", (table.concat(curses, ", "):gsub("Curse of ", "")))
   for _, words in ipairs(o.changes and o.changes[o.me] or {}) do  -- what takes the place of nothing you have: a prayer, a hunter's aspect
     local gives, old = R.Change(words)
     if not (old and used[old]) then also[#also + 1] = gives .. " (here)" end
@@ -536,23 +536,32 @@ function R.Buffs(lines, o)
 
   -- what you get
   local yours, around, seen = {}, {}, {}
+  local function from(what, giver) return { text = what .. " from " .. (giver == o.me and "yourself" or short(giver)) } end
   for _, giver in ipairs(order) do
     if there(giver) then
       for _, x in ipairs(by[giver]) do
         if x.what == "" and x.text:find("Aura$") then
           local g, aura = o.groups[o.me], swap[giver] and swap[giver][x.text] or x.text
           -- a resistance aura reaches the whole raid, the others the giver's own group (as the website counts them)
-          if aura:find("Resistance Aura$") or g and o.groups[giver] == g then around[#around + 1] = aura .. " (" .. short(giver) .. ")" end
+          if aura:find("Resistance Aura$") or g and o.groups[giver] == g then around[#around + 1] = from(aura, giver) end
         elseif x.what ~= "" and x.what ~= "totems" and not seen[giver .. x.what] then
           if x.text == "everyone" or (", " .. x.text .. ", "):find(", " .. o.me .. ", ", 1, true) then
-            seen[giver .. x.what], yours[#yours + 1] = true, x.what .. " (" .. short(giver) .. ")"
+            seen[giver .. x.what], yours[#yours + 1] = true, from(x.what, giver)
           end
         end
       end
     end
   end
-  add("Your blessings", table.concat(yours, ", "))
-  add("Your auras", table.concat(around, ", "))
+  for _, l in ipairs(around) do yours[#yours + 1] = l end
+  if #cast > 0 then
+    out[1] = { head = "YOU CAST" }
+    for _, l in ipairs(cast) do out[#out + 1] = l end
+  end
+  if #yours > 0 then
+    if #cast > 0 then out[#out + 1] = { text = "" } end
+    out[#out + 1] = { head = "YOU GET" }
+    for _, l in ipairs(yours) do out[#out + 1] = l end
+  end
   return out
 end
 
@@ -1833,6 +1842,13 @@ local function floating(name, key, point, x, y) return U.Window(name, SlowPatrol
 
 local OWN_IN_BAR = true  -- an officer's own assignment is in the bar while that shows, not also in a window of its own
 
+-- one line of R.Buffs as shown: a heading, "Label: words", or plain words ("" keeps the two parts apart)
+function R.BuffWords(l)
+  if l.head then return color(T.label, l.head) end
+  if l.label then return color(T.label, l.label .. ":") .. " " .. l.text end
+  return l.text
+end
+
 -- your own assignment: the boss, your group, your jobs
 local trial  -- the tour's own assignment (LootTest.lua): while it is there the real one and its setting are left alone
 
@@ -1917,7 +1933,7 @@ local function paintOwn()
   end
   if said then
     local words = {}
-    for i, l in ipairs(buffs) do words[i] = color(T.label, l.label) .. "  " .. l.text end
+    for i, l in ipairs(buffs) do words[i] = R.BuffWords(l) end
     ownFrame.buffs:SetText(table.concat(words, "\n"))
     ownFrame.buffs:SetWidth(wide - 2 * T.pad)
     ownFrame.buffs:ClearAllPoints()
@@ -2907,7 +2923,7 @@ end
 
 -- ---- the Boss bar, one panel with a set height: title, buttons, a line, the tanks, your own assignment, the notes
 
--- where the bar's parts start in three columns; least: two lines of notes. LEASTW: two columns. Three become two under DOWN, two three from DOWN + BACK
+-- where the bar's parts start in three columns; least: two lines of notes (paintBar raises it to all your own lines and four of them). LEASTW: two columns. Three become two under DOWN, two three from DOWN + BACK
 local BAR = { W = 380, LINE = 104, TANKS = 136, OWN = 214, NOTES = 285, EDGE = 9, LEAST = 328, LEASTW = 260, DOWN = 356, BACK = 24 }
 
 -- the same in cols columns, with `lines` lines of tank buttons: two columns have a line more for the boss's name and one for the buttons
@@ -2970,12 +2986,12 @@ function Ord.barMine(s, wide)
     if not (#buffs > 0 and l.label == "Buff") then lines[#lines + 1] = color(T.label, l.label) .. (l.text ~= "" and "  " .. l.text or "") end
   end
   if #got.lines == 0 then lines[2] = color(GREY, "nothing special on this boss") end
-  for _, l in ipairs(buffs) do lines[#lines + 1] = color(T.label, l.label) .. "  " .. l.text end
+  for _, l in ipairs(buffs) do lines[#lines + 1] = R.BuffWords(l) end
   local shown_, over = {}, {}
   for i, l in ipairs(lines) do
     local long = U.Width(l, T.body) > wide
     if i <= 4 then shown_[i] = long and fit((l:gsub("|cff%x%x%x%x%x%x", ""):gsub("|r", "")), wide, T.body) or l end
-    if i > 4 or long then over[#over + 1] = l end
+    if (i > 4 or long) and not (l == "" and #over == 0) then over[#over + 1] = l end
   end
   return shown_, over
 end
@@ -3439,7 +3455,6 @@ local function paintBar()
   if not boss then titles, names = { idle }, { idle } end
   Ord.width(titles, names)
   bar.lay = Ord.layout(bar.cols, math.ceil(tanks / 2))
-  Ord.least = bar.lay.LEAST
   bar.count:SetText(boss and counted(i) or "")
   bar.title:SetText(not boss and idle or bar.cols == 2 and boss.name or heading(i, boss.name))
   Ord.place()
@@ -3459,31 +3474,38 @@ local function paintBar()
   Ord.paintNotes(out and s.boss.name, out and table.concat(says, "\n"))
   for _, l in ipairs(over or {}) do notes[#notes + 1] = l end
   for _, l in ipairs(out and {} or says) do notes[#notes + 1] = l end
-  local tall = R.Height()
-  if bar.sizing and bar.want then  -- the dragged height, never under the least; going back gives it again
-    local _, screen = U.Screen()
-    tall = math.max(bar.lay.LEAST, math.min(bar.want[2], math.max(bar.lay.LEAST, screen)))
-  end
   local wide = bar.wide - 20 - 18  -- the scroll bar
   local words = table.concat(notes, "\n")
-  local moved = words ~= bar.says:GetText()
+  local boss_ = boss and boss.name
+  local fresh = words ~= bar.says:GetText() or boss_ ~= bar.of or bar.top  -- read from its first line again
+  bar.of, bar.top = boss_, nil
   bar.says:SetWidth(wide)
   bar.says:SetSpacing(3)
   bar.says:SetText("A")
   local one = bar.says:GetStringHeight() or T.body
   bar.says:SetText("A\nA")
   local step = math.max(1, (bar.says:GetStringHeight() or 2 * one + 3) - one)  -- a line and the space under it
+  -- never lower than all your own lines and four lines of the boss's notes (none of them when they are elsewhere)
+  local mine_ = #(over or {}) > 0 and table.concat(over, "\n")
+  local need = 0
+  if mine_ then
+    bar.says:SetText(mine_)
+    need = (bar.says:GetStringHeight() or 0) + step - one
+  end
+  if not out and #says > 0 then need = need + 4 * step end
+  bar.lay.LEAST = math.max(bar.lay.LEAST, math.ceil(bar.lay.NOTES + BAR.EDGE + need - (step - one)))
+  Ord.least = bar.lay.LEAST
   bar.says:SetText(words)
-  local room = tall - bar.lay.NOTES - BAR.EDGE
-  if (bar.says:GetStringHeight() or 0) > one and room < one + step then  -- more than one line at the least height: closed up, so that two fit
-    bar.says:SetSpacing(math.max(0, math.floor(room - 2 * one)))
-    step = math.max(1, one + math.max(0, math.floor(room - 2 * one)))
+  local tall = R.Height()
+  if bar.sizing and bar.want then  -- the dragged height, never under the least; going back gives it again
+    local _, screen = U.Screen()
+    tall = math.max(bar.lay.LEAST, math.min(bar.want[2], math.max(bar.lay.LEAST, screen)))
   end
   local fits = math.max(1, math.floor((tall - bar.lay.NOTES - BAR.EDGE + step - one) / step))
   bar.scroll:SetSize(wide, fits * step - (step - one))  -- whole lines only
   bar.scroll.step = 2 * step
   bar.list:SetSize(wide, math.max(1, bar.says:GetStringHeight() or 0))
-  if moved then bar.scroll.bar:SetValue(0) end
+  if fresh then bar.scroll.bar:SetValue(0) end
   if #notes > 0 then bar.says:Show() else bar.says:Hide() end
   -- the scroll bar ends above the grip
   bar.scroll.bar:ClearAllPoints()
@@ -3501,7 +3523,7 @@ function R.ToggleBar()
     buildBar()
     bar:Hide()
   end
-  if bar:IsShown() then bar:Hide() else bar:Show() end
+  if bar:IsShown() then bar:Hide() else bar.top = true bar:Show() end
   db.shown = bar:IsShown() and true or false
   R.Paint()
 end

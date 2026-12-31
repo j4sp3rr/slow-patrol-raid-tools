@@ -7,9 +7,10 @@
 
 **Boss bar**
 - On a boss with one tank you can change who it is: the tank is a button, on the Boss bar, the Bosses page and in Tank order. That boss then follows the new tank, assignments and all. **All bosses** and **Ask tanks** leave these bosses alone. It needs groups copied from the website after this version
+- The bar can no longer be dragged so small that your own lines or the boss notes are cut off: it keeps all your lines and four lines of notes in view. The mouse wheel moves through the notes by whole lines
 
 **Buffs**
-- Your assignment window shows the buffs for the boss: what you give (blessings, aura, totems, curse), and which blessings and auras you get, and from whom. **Hide buffs** folds them away
+- Your assignment window shows the buffs for the boss under **YOU CAST** (your blessings, aura, totems, curse) and **YOU GET** (which blessings and auras, and from whom). **Hide buffs** folds them away
 - What a boss changes says **here**, and on the next boss **back to**. Officers see the same lines on the Boss bar
 - Raiders need this version to see them. Older versions keep the chat line
 - The Buffs page has **Post again**: the buff lines go to raid chat once more
@@ -18,6 +19,7 @@
 - No EP tick after 23:00 Amsterdam time, whatever time zone your PC is in. At 23:05 the question is **Has the raid ended?** with **Not yet** and **Ended**; bosses killed later still count. Without an answer the night closes at 23:35; **Not yet** or a later boss keeps it open for 30 minutes more
 - A boss your raid killed up to 2 hours before the start counts too
 - A tick after 23:00 that an officer on an older version gave does not count
+- After **Ended** the question **Did you clear everything?** follows, also while items are still open; they stay under Now. When every boss is dead there is no question, and the chat line says so
 
 **Loot**
 - Shards, the owl statuette and other things nobody can wear are voted on with **Roll** or **Pass**: the highest roll wins, for 0 GP. No price to type
@@ -26,7 +28,7 @@
 - A tie that is rolled again shows on the winner cards as the **reroll** with its numbers. A card says one roll beats another only when it really is higher
 
 **Fixes**
-- Once you import the groups of a new raid, Overview and the tab Night show that raid, not the last one; the last raid stays one click away on Overview
+- Once you import the groups of a new raid, Overview and the tab Night show that raid, not the last one, also a few hours after the last one once you are out of the raid group; the last raid stays one click away on Overview
 - The addon's own tooltips stay on the screen
 - Typing a price, a vote time or an item in Raid control while a vote runs no longer loses the cursor
 - What the one holding the loot keeps (their own win, for the guild bank, to disenchant) no longer stays on Now: it goes to Done at once, where Undo or **Back** puts a slip right

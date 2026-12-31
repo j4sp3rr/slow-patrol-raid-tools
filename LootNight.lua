@@ -723,7 +723,23 @@ local function heardOver(text, sender)
   return true
 end
 
-local function finish(n)
+-- every boss of the pasted groups is dead: "cleared" needs no question
+local function allDown(n)
+  local dead = {}
+  for _, k in ipairs(db.log.kills) do
+    if N.Ours(n, db.log.segs, k) then dead[k.name] = true end
+  end
+  local bosses = siteBosses()
+  local all = #bosses > 0
+  for _, b in ipairs(bosses) do all = all and dead[b] end
+  return all
+end
+
+-- only 10-player raids run side by side; an unknown size is asked too
+local function alone() return V.fake or (db.log.size or 0) >= 20 end
+
+-- ended: an officer said so (not: it closed by itself)
+local function finish(n, ended)
   local t = held(n)
   award(n, V.Now())  -- a boss after the planned end counts; the hold is applied inside
   if t then n.stop = math.min(n.stop, t) end
@@ -734,7 +750,8 @@ local function finish(n)
   db.night, db.over = nil, n.key
   quiet("start")
   quiet("end")
-  say(("raid night closed at %s: %s, %s."):format(N.Clock(n.stop), count(ticks, "tick"), count(bosses, "boss kill")))
+  say(("raid night closed at %s: %s, %s%s."):format(N.Clock(n.stop), count(ticks, "tick"), count(bosses, "boss kill"),
+    ended and not alone() and allDown(n) and ". Every boss is down, so there is nothing to ask" or ""))
   N.Paint()
   handOver()
 end
@@ -756,17 +773,11 @@ local function askCleared()
   clearedAsk(key, function(why) answer(key, why) end)
 end
 
--- the officer ended the night (not: it closed by itself). Only 10-player raids run side by side; an unknown size is asked too
+-- the officer ended the night (not: it closed by itself)
 local function ended(n)
-  if V.fake or (db.log.size or 0) >= 20 then return end
-  local dead = {}
-  for _, k in ipairs(db.log.kills) do
-    if N.Ours(n, db.log.segs, k) then dead[k.name] = true end
-  end
-  local bosses = siteBosses()
-  local all = #bosses > 0
-  for _, b in ipairs(bosses) do all = all and dead[b] end
-  if all then return answer(n.key, "cleared") end
+  if alone() then return end
+  if allDown(n) then return answer(n.key, "cleared") end
+  quiet("cleared")  -- an earlier one closed with its cross a moment ago does not keep this one away
   clearing = n.key
   askCleared()
 end
@@ -777,7 +788,7 @@ function N.Close()  -- Stop
   if n.late then N.Late(true) end
   if db.night == n then
     n.stop = math.min(n.stop, V.Now())
-    finish(n)
+    finish(n, true)
   end
   ended(n)
 end
@@ -876,7 +887,8 @@ local function dayKey(t) return date("%Y-%m-%d", t - 6 * 3600) end
 
 -- A new raid is imported: the pasted groups' own date is later than the night of the last raid, so Overview and the tab Night show that
 -- one. Without a date: the groups were made after the last raid ended. -> nil, or {id, date, title, old(t): t is of an earlier raid}.
--- Nothing of the last 6 hours is ever old: next week's groups may be imported on an evening that has a raid of its own
+-- In a raid group nothing of the last 6 hours is old: next week's groups may be imported on an evening that has a raid of its own, and
+-- a raid past midnight is not cut in two. Outside one, a later date shows at once
 function N.Fresh()
   if not db or db.night or V.testing and not V.fake or not (ns.Raid and ns.Raid.Day) then return end
   local day, made, title = U.Try(ns.Raid, "Day")
@@ -889,16 +901,17 @@ function N.Fresh()
       ended = math.max(ended, e.t)
     end
   end
+  local function tonight(t) return V.InRaid() and V.Now() - t < 6 * 3600 end
   local last = db.log.segs[#db.log.segs]  -- a raid without EP left only its notes; tonight's are no earlier raid
-  if last and V.Now() - last.till > 6 * 3600 then
+  if last and not tonight(last.till) then
     if not key or dayKey(last.till) > key then key = dayKey(last.till) end
     ended = math.max(ended, last.till)
   end
   if not key then return end
   if day and day:match("^%d%d%d%d%-%d%d%-%d%d$") then
-    if day > key then return { id = day, date = day, title = title, old = function(t) return V.Now() - t >= 6 * 3600 and dayKey(t) < day end } end
+    if day > key then return { id = day, date = day, title = title, old = function(t) return not tonight(t) and dayKey(t) < day end } end
   elseif made and made > ended then
-    return { id = made, title = title, old = function(t) return V.Now() - t >= 6 * 3600 and t < made end }
+    return { id = made, title = title, old = function(t) return not tonight(t) and t < made end }
   end
 end
 
@@ -997,7 +1010,7 @@ local function run(n, r, now)
         or "EP ticks stopped at " .. N.Clock(N.TickEnd(n)) .. ". Boss kills still count."), { { "Not yet", function()
           n.notYet = V.Now()
           tell()
-        end }, { "Ended", function() finish(n) ended(n) end, true } })
+        end }, { "Ended", function() finish(n, true) ended(n) end, true } })
     end
   elseif now < n.stop then
     local kind = over.last and "last" or over.left and now - over.left >= GRACE and "left"
