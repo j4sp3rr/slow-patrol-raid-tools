@@ -1205,7 +1205,7 @@ function N.PaintTab()
   if fresh then  -- with a new raid imported, only what was noted of it
     from = nil
     for _, s in ipairs(segs) do
-      if not from and not fresh.old(s.till) then from = s.from end
+      if not from and not fresh.old(s.till) then from = s.t end
     end
   end
   if from and not n and segs[1] and now - segs[#segs].till > 6 * 3600 then  -- an earlier day: say which
