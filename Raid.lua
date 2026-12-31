@@ -2214,10 +2214,10 @@ function Ord.sendAsk(one)
     for _, name in ipairs(R.Places(by[b.name], R.Saved(by[b.name], db.tanks[data.type], s.chars), s.chars)) do places[#places + 1] = number[name] end
     ask.places[i] = places
   end
-  local out = R.Chunks(text, session, tk.nr, "t")
-  -- the night goes in a message of its own, first: an addon up to 1.2.1 drops it, and the question it reads is as before
-  if ask.night then table.insert(out, 1, VERSION .. ";tn;" .. session .. ";" .. tk.nr .. ";" .. ask.night) end
-  enqueue("t", out, function(why)
+  -- the night goes in a message of its own, first: an addon up to 1.2.1 drops it, and the question it reads is as before. Past the queue, so
+  -- that the question leaves at once: behind it in the queue, a boss pulled straight after the press kept the question from the tanks
+  if ask.night and IsInRaid() and not locked() then C_ChatInfo.SendAddonMessage(PREFIX, VERSION .. ";tn;" .. session .. ";" .. tk.nr .. ";" .. ask.night, "RAID") end
+  enqueue("t", R.Chunks(text, session, tk.nr, "t"), function(why)
     if not why then return end
     if tk.ask == ask then tk.ask = nil end
     R.Paint()
