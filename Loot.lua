@@ -804,11 +804,18 @@ function L.Cut(text)
   return table.concat(loot, "\n"), table.concat(rest, "\n")
 end
 
+-- a Roll or Pass mark as it travels: "1" on, "0" off, "-" cleared
+function L.MarkWord(on) return on == true and "1" or on == false and "0" or "-" end
+function L.MarkOn(word)
+  if word == "1" then return true end
+  if word == "0" then return false end
+end
+
 -- -> settings, entries, lines not read. Lines: base;200  timer;30  pug;1  ranks;0,1  tier;key;label;pct;mode
 -- price;slot;gp  item;id;gp  alt;alt name;main name  E;id=..;t=..;kind=..
 function L.ReadPaste(text)
   local set = { base = L.BASE, secs = L.SECS, pug = false, tiers = {}, slots = {}, items = {}, alts = {}, ranks = { [0] = true, [1] = true },
-    rules = {}, de = {}, crafters = {}, rankgroup = {} }
+    rules = {}, de = {}, crafters = {}, rankgroup = {}, marks = {} }
   local entries, bad = {}, 0
   local all = lines(text)
   for i = 2, #all do
@@ -850,6 +857,10 @@ function L.ReadPaste(text)
       set.rules[#set.rules + 1], ok = { dir = f[2], who = who, what = f[4], value = f[5] }, true
     elseif kind == "de" and #f == 2 then
       for name in f[2]:gmatch("[^,]+") do set.de[#set.de + 1], ok = name, true end
+    elseif kind == "mark" and #f == 2 then  -- item:on:time:name, several behind a comma
+      for item, word, at, by in f[2]:gmatch("(%d+):([01-]):(%d+):([^,]+)") do
+        set.marks[#set.marks + 1], ok = { item = tonumber(item), on = L.MarkOn(word), at = tonumber(at), by = by }, true
+      end
     elseif kind == "lead" and (#f == 3 or #f == 4) then
       -- time;guild;names, or the site's guild;names, whose time is the first line's. "-": nobody is marked
       local at, guild, names = tonumber(all[1]:match("^%s*SPL1;%d+;(%d+)")) or 0, f[2], f[3]
@@ -875,7 +886,7 @@ local PUG = { "id", "t", "who", "class", "spec", "role", "type", "no", "date" }
 
 -- facts: what happened at the disenchanter, "T;" lines behind the entries. flags: "filter wrong", "F;" lines. ranks: rank number ->
 -- name, "G;" lines. None of them is counted
-function L.Export(entries, fromSite, now, facts, flags, ranks, pugs)
+function L.Export(entries, fromSite, now, facts, flags, ranks, pugs, marks)
   local out = { "SPL1;" .. now }
   for _, e in ipairs(sorted(entries)) do
     if not fromSite[e.id] then out[#out + 1] = "E;" .. L.Encode(e, ";") end
@@ -903,6 +914,9 @@ function L.Export(entries, fromSite, now, facts, flags, ranks, pugs)
       if p[k] ~= nil then parts[#parts + 1] = k .. "=" .. escape(p[k]) end
     end
     out[#out + 1] = table.concat(parts, ";")
+  end
+  for _, m in ipairs(marks or {}) do  -- all of them every time: the website keeps the newest
+    out[#out + 1] = "M;item=" .. m.item .. ";on=" .. L.MarkWord(m.on) .. ";t=" .. m.at .. ";by=" .. escape(m.by)
   end
   return table.concat(out, "\n"), n
 end

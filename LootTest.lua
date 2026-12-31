@@ -589,7 +589,7 @@ local CHAPTERS = {
       at = "lootnow", point = function() return M.Part("list") end,
       leave = function() M.Hide() end },
     { new = 2, words = "Nobody can wear a shard, so it is **Roll or Pass**. Press **Roll**: the highest roll wins, for 0 GP.",
-      small = "Raid control ticks **Roll or Pass** for such items. Tick or untick it for any item not put up yet.",
+      small = "Raid control ticks **Roll or Pass** for such items. Tick or untick it for any item not put up yet: the other officers get your tick too.",
       at = "pop", show = function(again)
         M.Hide()
         if again and v then return V.Reopen() end

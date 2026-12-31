@@ -261,17 +261,59 @@ function V.RollRule(id)
   return it.class == 9 or id == TOME or not V.TokenLike(id)  -- a book (class 9) may name its class: the Tome of Tranquilizing Shot
 end
 
--- what the checkbox of Raid control says: an officer's mark, else the rule. A recipe has its own vote
-function V.RollOnly(id)
-  if V.Recipe(id) then return false end
-  local mark = db.roll and db.roll[id]
-  if mark == nil then return V.RollRule(id) end
-  return mark
+-- An officer's mark on an item: {on = true, false, or nil when cleared (the rule again), at = server time, by = who}. Officers share them and the
+-- website keeps them; the newest change of an item wins. A plain true or false is from before that: the oldest there is
+local function markOf(id)
+  local m = db.roll and db.roll[id]
+  if type(m) == "boolean" then return { on = m, at = 0, by = V.Me() } end
+  return m
 end
 
-function V.MarkRoll(id, on)
+local function rankOf(on) return on == true and 2 or on == false and 1 or 0 end  -- of two changes at one moment: on, then off
+
+-- a mark from anywhere; true when it is the newer one and now stands
+function V.TakeMark(id, on, at, by)
+  if at > V.Now() + 86400 then return false end
+  local m = markOf(id)
+  if m and (m.at > at or m.at == at and rankOf(m.on) >= rankOf(on)) then return false end
   db.roll = db.roll or {}
-  if on == V.RollRule(id) then db.roll[id] = nil else db.roll[id] = on end
+  db.roll[id] = { on = on, at = at, by = by }
+  return true
+end
+
+-- every mark, by item: {{item, on, at, by}}
+function V.Marks()
+  local out = {}
+  for id in pairs(db.roll or {}) do
+    local m = markOf(id)
+    out[#out + 1] = { item = id, on = m.on, at = m.at, by = m.by }
+  end
+  table.sort(out, function(a, b) return a.item < b.item end)
+  return out
+end
+
+local function markMessage(m) return ("M %d %s %d %s"):format(m.item, L.MarkWord(m.on), m.at, m.by) end
+
+-- what the checkbox of Raid control says: an officer's mark, else the rule. A recipe has its own vote. A vote that runs keeps what it was put up with
+function V.RollOnly(id)
+  if V.Recipe(id) then return false end
+  local m = markOf(id)
+  if m == nil or m.on == nil then return V.RollRule(id) end
+  return m.on
+end
+
+-- the checkbox was clicked. Back to what the rule says clears the mark, and that is a change like any other
+function V.MarkRoll(id, on)
+  local old, mark = markOf(id), on
+  if on == V.RollRule(id) then
+    if not old then return end
+    mark = nil
+  end
+  local at = math.max(V.Now(), old and old.at + 1 or 0)
+  V.TakeMark(id, mark, at, V.Me())
+  if not (V.testing or V.fake) and V.Officer(V.Me()) then
+    V.Send(RECORD, markMessage({ item = id, on = mark, at = at, by = V.Me() }), "GUILD", nil, "M" .. id)
+  end
 end
 
 -- ---------------------------------------------------------------- what the player's own game says about an item
@@ -592,7 +634,7 @@ local KINDS = { base = true, timer = true, pug = true, ranks = true, tier = true
 local setBoxes, asked, askers = {}, nil, nil
 -- Passed on as "base;<line>": an addon before 1.16.0 keeps such a line with its copy (so the sum matches, and it passes it on) but reads
 -- nothing from it. "crafter" and "rankgroup" are never passed on
-local WRAPPED = { rule = true, recipe = true, de = true, lead = true }
+local WRAPPED = { rule = true, recipe = true, de = true, lead = true, mark = true }
 local LINE = 200  -- bytes of a passed line; a longer list of names goes over several
 
 -- -1: none that can be passed on; 0: from a website that does not name the time
@@ -683,9 +725,13 @@ local function readText(loot)
   local set, entries, bad = L.ReadPaste(table.concat(kept, "\n"))
   set.ep, set.nights, set.lines, set.v = ep, nights, own, made
   -- apart from the settings: an incoming copy replaces those, and these belong to the officer who pasted them
-  local crafters, groups = set.crafters, set.rankgroup
-  set.crafters, set.rankgroup = nil, nil
-  return set, entries, bad, crafters, groups, wish
+  local crafters, groups, marks = set.crafters, set.rankgroup, set.marks
+  set.crafters, set.rankgroup, set.marks = nil, nil, nil
+  return set, entries, bad, crafters, groups, wish, marks
+end
+
+local function takeMarks(marks)
+  for _, m in ipairs(marks) do V.TakeMark(m.item, m.on, m.at, m.by) end
 end
 
 local function sendSettings(text, channel, target, key)
@@ -771,8 +817,9 @@ local function settings(text, channel, sender, officer)
   end
   setBoxes[sender] = nil
   if asked and asked.v <= pv then asked = nil end
-  local set = readText("SPL1;0;" .. pv .. "\n" .. table.concat(box.parts, "\t"):gsub("\t", "\n"))
+  local set, _, _, _, _, _, marks = readText("SPL1;0;" .. pv .. "\n" .. table.concat(box.parts, "\t"):gsub("\t", "\n"))
   if sum(set.lines) == ph then
+    takeMarks(marks)
     if pv > version() then
       keepLeads(set, db.settings)
       db.settings = set
@@ -784,9 +831,21 @@ local function settings(text, channel, sender, officer)
   return true
 end
 
+-- the marks in one number, to see whether two officers hold the same
+local function markSum()
+  local lines = {}
+  for i, m in ipairs(V.Marks()) do lines[i] = m.item .. " " .. L.MarkWord(m.on) .. " " .. m.at end
+  return sum(lines)
+end
+
+local function sendMarks(target)
+  for _, m in ipairs(V.Marks()) do V.Send(RECORD, markMessage(m), "WHISPER", target, "M" .. m.item .. target) end
+end
+
 local function sendHave(channel, target)
   if not V.InGuild() then return end
   offer(channel, target)
+  if V.Officer(V.Me()) then V.Send(RECORD, "K " .. markSum(), channel, target, "K" .. (target or "")) end
   for i, text in ipairs(L.Have(L.Frontier(db.entries))) do V.Send(RECORD, text, channel, target, "H" .. i .. (target or "")) end
 end
 
@@ -863,6 +922,21 @@ local function record(text, channel, sender)
     end
     entryAskers[author] = entryAskers[author] or {}
     entryAskers[author][sender] = { tonumber(a), math.min(tonumber(b), tonumber(a) + ASK - 1) }
+    return
+  end
+  -- Roll or Pass marks, from officers only. "K" comes with the catch-up of the record: who differs gets the other's marks, both ways
+  local item, word, at, by = text:match("^M (%d+) ([01-]) (%d+) (.+)$")
+  if item then
+    local on = L.MarkOn(word)
+    if V.Officer(from) and V.TakeMark(tonumber(item), on, tonumber(at), Text.Clean(by)) then U.Try(V.master, "Paint") end
+    return
+  end
+  local theirSum = text:match("^K (%d+)$")
+  if theirSum then
+    if V.Officer(from) and V.Officer(me) and tonumber(theirSum) ~= markSum() then
+      sendMarks(sender)
+      if channel == "GUILD" then V.Send(RECORD, "K " .. markSum(), "WHISPER", sender, "K" .. sender) end  -- theirs may hold what mine lacks
+    end
     return
   end
   if settings(text, channel, sender, V.Officer(from)) or not V.Officer(from) then return end
@@ -2400,9 +2474,10 @@ function V.Paste(text, coded)
   local loot, rest = L.Cut(text)
   if not loot or not db or ns.Text.Whole and not ns.Text.Whole(text) then return nil, text end
   if not V.InGuild() then return "Loot not read: this character is not in a guild", rest end
-  local set, entries, bad, crafters, groups, wish = readText(loot)
+  local set, entries, bad, crafters, groups, wish, marks = readText(loot)
   if not whole(loot, set, coded) then return nil, rest end  -- cut off or damaged: it replaces nothing and nobody is offered it
   if V.testing then V.test.Stop() end
+  takeMarks(marks)  -- whatever the age of the text: the newest change of each item wins
   if next(wish) then keepWishes(wish, set.v) end
   local older, news = set.v < version(), nil
   if older then
@@ -2435,7 +2510,8 @@ function V.Paste(text, coded)
 end
 
 function V.Export()
-  return L.Export(db.entries, db.fromSite, V.Now(), db.facts, db.flags, V.Officer(V.Me()) and V.Ranks() or nil, db.pugs)
+  local officer = V.Officer(V.Me())
+  return L.Export(db.entries, db.fromSite, V.Now(), db.facts, db.flags, officer and V.Ranks() or nil, db.pugs, officer and V.Marks() or nil)
 end
 
 function V.Copy()
