@@ -1372,7 +1372,8 @@ function N.AskEnd()
   if n then
     n.stop = V.Now()
     award(n, n.stop)
-    n.stop = n.stop - GRACE
+    n.stop, n.notYet = n.stop - GRACE, nil
+    for _, k in ipairs(db.log.kills) do k.t = math.min(k.t, n.stop) end  -- a boss just killed would keep the question back
     run(n, roster(), V.Now())
   end
 end
