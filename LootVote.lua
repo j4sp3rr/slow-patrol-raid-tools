@@ -1416,6 +1416,7 @@ local function card(i)
     local b = U.Button(w, "-", function(self)
       if not ready(w) then return end
       if not w.vote.out then w.vote.auto = nil end  -- from here on the answer is this player's own; left out, it stays the filter's pass
+      w.vote.added = nil  -- a press of one's own replaces what the loot master added: the line says this one
       V.Answer(w.vote, self.key)
     end)
     b.label:ClearAllPoints()
