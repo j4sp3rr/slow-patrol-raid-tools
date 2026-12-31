@@ -1048,6 +1048,7 @@ end
 
 -- this player can press an answer and has not: the answers, the card's edge and the time bar are amber
 local function pressable(vote)
+  if vote.asked and vote.reply == nil and not vote.let then return false end  -- "This is incorrect" is pressed: the loot master's turn
   return not (vote.closed or vote.winner or vote.mine or vote.added or vote.out or V.Locked())
 end
 
@@ -1086,7 +1087,7 @@ local function standing(vote)
     return "! Not answered. Press an answer.", T.amber, own and true, (listed and listed .. "." or "") .. after
   end
   if vote.mine and vote.sent and not (vote.closed or V.Locked()) then
-    return "Your answer: " .. label .. ", sent" .. roll .. ".", T.green, own and true, "Press another to change it." .. after, true
+    return "Your answer: " .. label .. ", sent" .. roll .. ".", T.green, own and true, after, true, "Press another to change it."
   end
   local words, hex = "you have not answered yet", T.amber
   if vote.mine then words, hex = "your answer: " .. label .. roll, T.label end
@@ -1221,7 +1222,7 @@ local function paintCard(w)
   local room = POP - x - T.pad - corner - (w.under:GetText() ~= "" and TIMEW + T.gap or 0)
   w.item:SetText(fit(V.ItemName(vote.item), POP - x - T.pad - corner - TIMEW - T.gap, T.body))
   local recipe, c = vote.tiers[1].key == "need", vote.check or {}
-  local words, hex, long, rest, tick = standing(vote)
+  local words, hex, long, rest, tick, hint = standing(vote)
   local press = pressable(vote)
   local r, g, bl = U.RGB(press and T.amber or T.accent)
   w.fill:SetColorTexture(r, g, bl, 1)
@@ -1255,10 +1256,16 @@ local function paintCard(w)
   w.answer:SetText(said)
   U.Ink(w.answer, hex)
   at = at + U.Width(said, T.small) + U.Width(" ", T.small)
-  if rest and rest ~= "" and far - at > 30 then
+  -- a hint is shown whole or not at all; what follows it is cut like any other words
+  local more = rest and (rest:gsub("^ \194\183 ", "\194\183 ")) or ""
+  if hint and U.Width(hint, T.small) <= far - at then
+    local both = more ~= "" and hint .. " " .. more or hint
+    more = U.Width(both, T.small) <= far - at and both or hint
+  end
+  if more ~= "" and far - at > 30 then
     w.rest:ClearAllPoints()
     w.rest:SetPoint("TOPLEFT", at, y)
-    w.rest:SetText(fit((rest:gsub("^ \194\183 ", "\194\183 ")), far - at, T.small))
+    w.rest:SetText(fit(more, far - at, T.small))
     w.rest:Show()
   end
   if vote.closed and vote.winner then
@@ -1306,7 +1313,7 @@ local function paintCard(w)
       local why = vote.closed and "The vote is closed" or V.Locked() and V.LOCK or nil
       b.looks = press and T.alarm or T.button
       U.Able(b, why, vote.mine == b.key)
-      if not why and vote.mine == b.key then
+      if tick and vote.mine == b.key then  -- only with the word "sent" above it
         -- beside the word where there is room, else in the corner: the word stays where it was
         b.tick:ClearAllPoints()
         if U.Width(b:GetText(), T.body) + 30 <= wide then

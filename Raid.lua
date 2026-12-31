@@ -2273,7 +2273,7 @@ function Ord.oldGroups(go)
   local when = Ord.dayMonth(time({ year = tonumber(y), month = tonumber(m), day = tonumber(d), hour = 12 }))
   Ord.asksOld = (Ord.asksOld or 0) + 1  -- a number of its own: closed with the cross, the next press asks at once
   ns.LootNight.Ask("oldGroups", "old" .. Ord.asksOld, "These groups are of " .. when .. ", not tonight.", "Import tonight's groups first?",
-    { { "Ask anyway", function() U.Try({ go = go }, "go") end }, { "Open import", function() U.Try(ns.Hub, "Open", "import") end, true } }, "Ask tanks")
+    { { "Ask anyway", function() U.Try({ go = go }, "go") end }, { "Open import", function() U.Try(ns.Main, "Show", "import") end, true } }, "Ask tanks")
   return true
 end
 
