@@ -14,6 +14,11 @@
 - Raiders need this version to see them. Older versions keep the chat line
 - The Buffs page has **Post again**: the buff lines go to raid chat once more
 
+**Raid night**
+- No EP tick after 23:00. At 23:05 the question is **Has the raid ended?** with **Not yet** and **Ended**; bosses killed later still count. Without an answer the night closes at 23:35; **Not yet** or a later boss keeps it open for 30 minutes more
+- A boss your raid killed up to 2 hours before the start counts too
+- A tick after 23:00 that an officer on an older version gave does not count
+
 **Loot**
 - Shards, the owl statuette and other things nobody can wear are voted on with **Roll** or **Pass**: the highest roll wins, for 0 GP. No price to type
 - Raid control has a box **Roll or Pass** for any item not put up yet. It is remembered for that item; a price typed beside it no longer changes the kind

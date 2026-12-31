@@ -220,9 +220,11 @@ local function lose(value, pct) return floor((value * pct + 50) / 100) end
 -- and a line with neither EP nor GP (loot rolled outside the addon) is in the log only.
 function L.Standings(entries, base, alts)
   base = base or L.BASE
-  local out = {}
+  local out, late = {}, L.Late(entries, alts)
   for _, e in ipairs(sorted(entries)) do
-    if e.kind == "decay" then
+    if late[e.id] and not late[e.id].back then
+      -- not counted
+    elseif e.kind == "decay" then
       local floorGP = e.base or base
       for _, s in pairs(out) do
         s.ep = math.max(0, s.ep - lose(s.ep, e.pct))
@@ -266,9 +268,43 @@ end
 
 -- id of an entry -> the entry that undid it
 function L.Undone(entries)
-  local out = {}
+  local out = L.Late(entries)
   for _, e in pairs(entries) do
     if e.kind == "undo" and e.ref then out[e.ref] = e end
+  end
+  return out
+end
+
+L.LATE_FROM = "2026-12-30"  -- from this raid night on, no EP tick after 23:00 counts
+
+local function after23(e) return date("%Y-%m-%d", e.t) > e.night or date("%H:%M:%S", e.t) > "23:00:00" end
+
+-- {id = {late = true, back = true or nil}}: ticks that do not count. An older addon still makes them and they travel as they came; the
+-- website takes each back with a correction of the same player and time. back: that correction is here, so for the points both count and
+-- it is never taken off twice; the night's own views leave the tick out either way. A night whose first EP came after 23:00 keeps its
+-- ticks. A reversed tick is no late one: it and its reversal cancel
+function L.Late(entries, alts)
+  local ticks, first, back, reversed = {}, {}, {}, {}
+  for id, e in pairs(entries) do
+    if e.kind == "ep" and e.night and e.night >= L.LATE_FROM and e.who and L.Seq(id) ~= "site" then
+      first[e.night] = math.min(first[e.night] or e.t, e.t)
+      if e.why == "tick" then ticks[#ticks + 1] = e end
+    elseif e.kind == "fix" and e.ep and e.who and L.Seq(id) == "site" then  -- the website's "correction"
+      local key = L.Person(alts, e.who) .. "|" .. e.t .. "|" .. e.ep
+      back[key] = (back[key] or 0) + 1
+    elseif e.kind == "undo" and e.ref then
+      reversed[e.ref] = true
+    end
+  end
+  table.sort(ticks, function(a, b) return a.id < b.id end)
+  local out = {}
+  for _, e in ipairs(ticks) do
+    if not reversed[e.id] and after23(e) and not after23({ t = first[e.night], night = e.night }) then
+      local key = L.Person(alts, e.who) .. "|" .. e.t .. "|" .. -(e.ep or 0)
+      local paired = (back[key] or 0) > 0 or nil  -- one correction for one tick
+      if paired then back[key] = back[key] - 1 end
+      out[e.id] = { late = true, back = paired }
+    end
   end
   return out
 end

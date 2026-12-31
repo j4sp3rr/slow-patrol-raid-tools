@@ -632,7 +632,7 @@ local CHAPTERS = {
         return "Guild chat would say:\n" .. chat(N.CHAT.alone:format("Pretend boss", clock, ep),
           "with two raids: " .. N.CHAT.first:format("Raid 1", "Pretend boss", clock, ep))
       end },
-    { words = "The planned end of the night. **Ended** closes it, **15 more minutes** goes on.",
+    { words = "The planned end of the night. **Ended** closes it, **Not yet** keeps it open: ticks have stopped, bosses still count.",
       show = function()
         night()
         N.Hide()

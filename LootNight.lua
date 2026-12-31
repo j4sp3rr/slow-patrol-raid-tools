@@ -10,7 +10,9 @@ local N = {}  -- published at the end, like ns.LootVote
 
 local GAP = 150          -- seconds between two looks that still count as having seen what lies between
 local SAME = 90          -- two kills this close together are one kill, reported twice
-local GRACE, WAIT, MORE = 300, 1800, 900  -- after the planned end: when to ask, how long to wait for an answer, how much longer
+-- after the planned end: when to ask, and how long to wait for an answer. "Not yet" and a boss kill each give that long again
+local GRACE, WAIT = 300, 1800
+local EARLY = 2 * 3600         -- a boss this long before the start still counts
 local TAKE = 60          -- so long the officer who counts may be gone before the next one takes over
 local HEAR, NEWS, STALE = 10, 600, 1200  -- guild chat: wait for the other raid's entries; a kill older is no news; a raid quiet so long is over
 local OLD = 3 * 3600                     -- guild chat: no overview of a raid that ended so long ago
@@ -42,12 +44,35 @@ end
 
 local function heads(who) return select(2, who:gsub("[^|]+", "")) end
 
+-- half of the smaller of two looks are the same people; true when either is unknown
+local function together(a, b)
+  if not (a and b) then return true end
+  local have, shared = {}, 0
+  for name in a:gmatch("[^|]+") do have[name] = true end
+  for name in b:gmatch("[^|]+") do shared = shared + (have[name] and 1 or 0) end
+  return shared * 2 >= math.min(heads(a), heads(b))
+end
+
+-- a kill of this night: since its start, or shortly before it by this raid (most of who was there then are there at the start).
+-- Never one of an earlier raid with other people, and none when nobody saw who was there
+function N.Ours(night, segs, k)
+  if k.t >= night.start then return true end
+  if not segs or night.noEarly or k.t < night.start - EARLY then return false end
+  local was, is = N.At(segs, k.t, GAP), N.At(segs, night.start, night.ep and night.ep.every * 60 or GAP)
+  if not is then
+    for _, s in ipairs(segs) do
+      if not is and s.till >= night.start then is = s.who end
+    end
+  end
+  return was ~= nil and together(was, is)
+end
+
 -- when the raid looked over, per reason: {last = t, left = t}. bosses: the website's; gone: this game is in no raid group any more.
 -- A boss kill after that moment shows the raid goes on
 function N.Over(night, segs, kills, bosses, gone)
   local out, dead, latest = {}, {}, 0
   for _, k in ipairs(kills) do
-    if k.t >= night.start then dead[k.name], latest = k.t, math.max(latest, k.t) end
+    if N.Ours(night, segs, k) then dead[k.name], latest = k.t, math.max(latest, k.t) end
   end
   local all, at = #bosses > 0, 0
   for _, b in ipairs(bosses) do all, at = all and dead[b] ~= nil, math.max(at, dead[b] or 0) end
@@ -156,25 +181,36 @@ function N.At(segs, t, later)
   return best and best.who
 end
 
--- a boss died. kills: {{t, id, name}}. The same one reported twice, or by hand as well, is one; two added by hand (no id) are two. -> true when it is new
-function N.Kill(kills, now, id, name)
+-- a boss died. kills: {{t, id, name}}. The same one reported twice, or by hand as well, is one; two added by hand (no id) are two.
+-- other(k): k was another raid's, so the same boss again is a new kill. -> true when it is new
+function N.Kill(kills, now, id, name, other)
   for _, k in ipairs(kills) do
-    if id and k.id == id or name and k.name == name or math.abs(now - k.t) < SAME and (id or k.id or not name) then return false end
+    if not (other and other(k)) and (id and k.id == id or name and k.name == name or math.abs(now - k.t) < SAME and (id or k.id or not name)) then
+      return false
+    end
   end
   kills[#kills + 1] = { t = now, id = id, name = name or "Boss " .. #kills + 1 }
   return true
 end
 
+-- the last moment a tick can be of: the planned end, and from the night this rule began never after 23:00, whatever an older addon moved
+function N.TickEnd(night)
+  return night.key and night.key >= L.LATE_FROM and math.min(night.stop, N.Stop(night.start)) or night.stop
+end
+
 -- night: {key, start, stop, ep = {start, every, tick, boss}, done = {slot = true}}
--- -> {{slot, why, t, ep, name}} that is due and not done, oldest first. Nothing after the last confirmed end
-function N.Due(night, kills, now)
-  local out, last = {}, math.min(now, night.stop)
+-- -> {{slot, why, t, ep, name}} that is due and not done, oldest first. Start and ticks up to the planned end; bosses for as long
+-- as the night is open, and from shortly before it (N.Ours)
+function N.Due(night, kills, now, segs)
+  local out, last = {}, math.min(now, N.TickEnd(night))
   local function due(slot, why, t, ep, name)
-    if t >= night.start and t <= last and not night.done[slot] then out[#out + 1] = { slot = slot, why = why, t = t, ep = ep, name = name } end
+    if not night.done[slot] then out[#out + 1] = { slot = slot, why = why, t = t, ep = ep, name = name } end
   end
-  due("start", "on_time", night.start, night.ep.start)
+  if night.start <= last then due("start", "on_time", night.start, night.ep.start) end
   for k = 1, math.floor((last - night.start) / (night.ep.every * 60)) do due("t" .. k, "tick", night.start + k * night.ep.every * 60, night.ep.tick) end
-  for _, kill in ipairs(kills) do due("b" .. kill.name, "boss", kill.t, night.ep.boss, kill.name) end
+  for _, kill in ipairs(kills) do
+    if kill.t <= now and N.Ours(night, segs, kill) then due("b" .. kill.name, "boss", kill.t, night.ep.boss, kill.name) end
+  end
   table.sort(out, function(a, b)
     if a.t ~= b.t then return a.t < b.t end
     return a.slot < b.slot
@@ -443,7 +479,7 @@ end
 
 local function award(n, now)
   local guild, alts, t = V.Guild(), V.Settings().alts, held(n)
-  local due = N.Due(n, db.log.kills, t and math.min(now, t) or now)
+  local due = N.Due(n, db.log.kills, t and math.min(now, t) or now, db.log.segs)
   if not guild or #due == 0 then return end
   local given, new, news = N.Given(V.Entries(), n.key, alts), {}, {}
   local had = {}  -- boss|main: was in the record before, undone or not
@@ -465,8 +501,8 @@ local function award(n, now)
     end
     n.done[d.slot] = true
     -- a kill most of these had already is one that was told: undone and given again, or taken over
-    if d.why == "boss" and #new > made and before_ * 2 < #earners and V.Now() - d.t <= NEWS then
-      news[#news + 1] = { name = d.name, t = d.t, ep = d.ep, people = earners }
+    if d.why == "boss" and #new > made and before_ * 2 < #earners and V.Now() - math.max(d.t, n.start) <= NEWS then
+      news[#news + 1] = { name = d.name, t = d.t, from = math.max(d.t, n.start), ep = d.ep, people = earners }
     end
   end
   if not V.fake and not V.testing then
@@ -585,7 +621,7 @@ local function speak()
       i = i + 1
     else
       table.remove(race.post, i)
-      if not db.quiet and now - x.t <= 3600 then V.Say(killLine(x), "GUILD") end
+      if not db.quiet and now - (x.from or x.t) <= 3600 then V.Say(killLine(x), "GUILD") end
     end
   end
   local x = race.sum
@@ -636,8 +672,8 @@ end
 
 local function finish(n)
   local t = held(n)
+  award(n, V.Now())  -- a boss after the planned end counts; the hold is applied inside
   if t then n.stop = math.min(n.stop, t) end
-  award(n, n.stop)
   local ticks, bosses = ticksDone(n), 0
   for slot in pairs(n.done) do bosses = bosses + (slot:find("^b") and 1 or 0) end
   V.Send(V.NIGHT, "F " .. n.key, "GUILD")
@@ -672,7 +708,7 @@ local function ended(n)
   if V.fake or (db.log.size or 0) >= 20 then return end
   local dead = {}
   for _, k in ipairs(db.log.kills) do
-    if k.t >= n.start then dead[k.name] = true end
+    if N.Ours(n, db.log.segs, k) then dead[k.name] = true end
   end
   local bosses = siteBosses()
   local all = #bosses > 0
@@ -691,14 +727,6 @@ function N.Close()  -- Stop
     finish(n)
   end
   ended(n)
-end
-
-function N.Longer()
-  local n = db.night
-  if not n then return end
-  n.stop = n.stop + MORE
-  tell()
-  N.Paint()
 end
 
 -- a start that was a mistake: everything it gave is taken back
@@ -727,7 +755,7 @@ function N.Late(from)
   if not (n and n.late) then return end
   if not from then
     if n.late >= n.stop then n.stop = N.Stop(n.late) end
-    n.start = n.late
+    n.start, n.noEarly = n.late, true  -- the officer chose to count from here
   end
   n.late = nil
   quiet("start")
@@ -738,7 +766,7 @@ function N.Late(from)
 end
 
 local function askLate(n)
-  local seen, ticks, kills = N.Due(n, db.log.kills, V.Now()), 0, 0
+  local seen, ticks, kills = N.Due(n, db.log.kills, V.Now(), db.log.segs), 0, 0
   for _, d in ipairs(seen) do
     if N.At(db.log.segs, d.t, GAP) then
       ticks, kills = ticks + (d.why == "tick" and 1 or 0), kills + (d.why == "boss" and 1 or 0)
@@ -898,14 +926,23 @@ local function run(n, r, now)
     if not n then return end
   end
   award(n, now)
-  if now >= n.stop + GRACE + WAIT then return finish(n) end
+  local from = math.max(n.stop, n.notYet or 0)  -- the end, or what showed since that the raid goes on
+  for _, k in ipairs(db.log.kills) do
+    if N.Ours(n, db.log.segs, k) then from = math.max(from, k.t) end
+  end
+  if now >= math.max(n.stop + GRACE, from) + WAIT then return finish(n) end
   local t, over = held(n)
   local asked = asks["end"] and asks["end"].asking
   if (asked == "last" or asked == "left") and not over[asked] then quiet("end") end  -- the raid goes on
   if now >= n.stop + GRACE then
-    if not InCombatLockdown() then
-      ask("end", "end" .. n.stop .. " " .. (t or ""), "Has the raid ended?", "The night was planned until " .. N.Clock(n.stop) .. ". EP counts up to "
-        .. (t and t < n.stop and N.Clock(t) or "then") .. ".", { { "15 more minutes", N.Longer }, { "Ended", function() finish(n) ended(n) end, true } })
+    if now < from + GRACE then
+      if asked and asked:find("^end") then quiet("end") end  -- the raid goes on
+    elseif not InCombatLockdown() then
+      ask("end", "end" .. from .. " " .. (t or ""), "Has the raid ended?", (t and t < n.stop and "EP counts up to " .. N.Clock(t) .. "."
+        or "EP ticks stopped at " .. N.Clock(N.TickEnd(n)) .. ". Boss kills still count."), { { "Not yet", function()
+          n.notYet = V.Now()
+          tell()
+        end }, { "Ended", function() finish(n) ended(n) end, true } })
     end
   elseif now < n.stop then
     local kind = over.last and "last" or over.left and now - over.left >= GRACE and "left"
@@ -988,7 +1025,9 @@ end
 function N.Down(id, name)
   if name ~= nil then name = Text.Clean(name) end
   renew(V.Now(), true)
-  if N.Kill(db.log.kills, V.Now(), id, name ~= "" and name or nil) then N.Step() end
+  local segs, now = db.log.segs, V.Now()
+  local here = N.At(segs, now, GAP)
+  if N.Kill(db.log.kills, now, id, name ~= "" and name or nil, function(k) return not together(N.At(segs, k.t, GAP), here) end) then N.Step() end
 end
 
 -- an EP entry of another officer came in. When both gave the same thing (one of them was cut off), the later one goes, by its own author
@@ -1079,11 +1118,11 @@ function N.PaintTab()
   if n then
     local k = math.max(1, math.floor((now - n.start) / (n.ep.every * 60)) + 1)
     local at = n.start + k * n.ep.every * 60
-    tick = at <= n.stop and left(at - now) or "none, the night ends"
+    tick = at <= N.TickEnd(n) and left(at - now) or now < n.stop and "none, the night ends" or "none, ticks have stopped"
   end
   local names, fresh = {}, N.Fresh()
   for _, k in ipairs(db.log.kills) do
-    if (not n or k.t >= n.start) and not (fresh and fresh.old(k.t)) then names[#names + 1] = k.name end
+    if (not n or N.Ours(n, db.log.segs, k)) and not (fresh and fresh.old(k.t)) then names[#names + 1] = k.name end
   end
   local segs, from, noted = db.log.segs, db.log.from, "nothing yet"
   if fresh then  -- with a new raid imported, only what was noted of it
@@ -1132,7 +1171,10 @@ end
 
 local function bossButton(self)
   local options, have = {}, {}
-  for _, k in ipairs(db.log.kills) do have[k.name] = true end
+  local n = db.night
+  for _, k in ipairs(db.log.kills) do
+    if not n or N.Ours(n, db.log.segs, k) then have[k.name] = true end
+  end
   for _, b in ipairs(siteBosses()) do
     if not have[b] then options[#options + 1] = { b, b } end
   end
@@ -1212,9 +1254,9 @@ function N.Facts()
   local k = math.max(1, math.floor((now - n.start) / (n.ep.every * 60)) + 1)
   local at = n.start + k * n.ep.every * 60
   for _, x in ipairs(db.log.kills) do
-    if x.t >= n.start then kills[#kills + 1] = { name = x.name, t = x.t } end
+    if N.Ours(n, db.log.segs, x) then kills[#kills + 1] = { name = x.name, t = x.t } end
   end
-  return { start = n.start, stop = n.stop, by = n.by, mine = n.by == V.Me(), tick = at <= n.stop and left(math.max(0, at - now)) or nil, kills = kills }
+  return { start = n.start, stop = n.stop, by = n.by, mine = n.by == V.Me(), tick = at <= N.TickEnd(n) and left(math.max(0, at - now)) or nil, kills = kills }
 end
 
 function N.Hide()  -- the questions; the tab is part of the Loot window, which stays
