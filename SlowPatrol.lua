@@ -1670,6 +1670,17 @@ local function openRaid()
   showList()
 end
 
+-- the copy box of the main window, which may never have been open
+function ns.Paste.copy(text, help)
+  if not win then build() end
+  if not win:IsShown() then
+    win:Show()
+    if hubbed then U.Try(Hub, "Open") end
+  end
+  showList()
+  showBox(text, help)
+end
+
 local function toggle()
   if not win then build() end
   if win:IsShown() then return win:Hide() end
@@ -1961,20 +1972,12 @@ U.On(events, "OnEvent", function(_, event, first, ...)
     end
     if Raid then
       Raid.Loaded({ secret = secret, plain = plain, unitName = unitName, isMe = isMe, groupUnits = groupUnits, say = say, paint = paint,
-        open = openRaid, copy = function(text, help) showBox(text, help) end,
+        open = openRaid, copy = ns.Paste.copy,
         view = function() return win and win:IsShown() and body:IsShown() and view end })
     end
     if Vote then
       U.Try(Vote, "Loaded", { plain = plain, secret = secret, isMe = isMe, unitName = unitName, groupUnits = groupUnits,
-        open = function(text, help)  -- the copy box of the main window
-          if not win then build() end
-          if not win:IsShown() then
-            win:Show()
-            if hubbed then U.Try(Hub, "Open") end
-          end
-          showList()
-          showBox(text, help)
-        end })
+        open = ns.Paste.copy })
     end
   elseif event == "PLAYER_LOGOUT" then  -- before the game writes the file: nothing of a tour goes into it
     U.Try(Test, "Restore")
