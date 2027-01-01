@@ -1257,6 +1257,10 @@ local function paintCard(w)
   end
   w.answer:ClearAllPoints()
   w.answer:SetPoint("TOPLEFT", at, y)
+  local noted = rest and rest:find("^ \194\183 ")  -- what the game says of the item, behind the state
+  if noted and hint and not own and U.Width(words .. " " .. rest:gsub("^ ", ""), T.small) > far - at then  -- no free row: sent, in short
+    words = words:gsub("^Your answer: (.-), sent(.-)%.$", "Sent: %1%2")
+  end
   local said = fit(words, far - at, T.small)
   w.answer:SetText(said)
   U.Ink(w.answer, hex)
@@ -1265,11 +1269,11 @@ local function paintCard(w)
   local more = rest and (rest:gsub("^ \194\183 ", "\194\183 ")) or ""
   if hint and U.Width(hint, T.small) <= far - at then
     local both = more ~= "" and hint .. " " .. more or hint
-    more = U.Width(both, T.small) <= far - at and both or hint
+    if U.Width(both, T.small) <= far - at then more = both elseif not noted then more = hint end  -- never instead of a note
   end
   -- a card with a wish list has the slot's row free behind the slot: a note that does not fit behind the state stands there whole,
   -- and so does the list's choice when the note has its place. Nothing moves
-  if own and more ~= "" and U.Width(more, T.small) > far - at then aside, more = more:gsub("^\194\183 ", ""), "" end
+  if own and noted and more ~= "" and U.Width(more, T.small) > far - at then aside, more = more:gsub("^\194\183 ", ""), "" end
   if aside then
     local both = slotted ~= "" and slotted .. " \194\183 " .. aside or aside
     w.slot:SetText(fit(U.Width(both, T.small) <= room and both or aside, room, T.small))
