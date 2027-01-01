@@ -1052,7 +1052,8 @@ local function pressable(vote)
   return not (vote.closed or vote.winner or vote.mine or vote.added or vote.out or V.Locked())
 end
 
--- where this player stands with a vote: words, colour; true: no room for the slot before them; more words, plain; true: a tick before them
+-- where this player stands with a vote: words, colour; true: no room for the slot before them; more words, plain; true: a tick before them;
+-- a hint; words for the slot's row
 local function standing(vote)
   local c, t = vote.check or {}, vote.mine and L.Tier(vote.tiers, vote.mine)
   local mine = myRow(vote)
@@ -1084,7 +1085,10 @@ local function standing(vote)
   local label = vote.mine and (t and t.label or "Pass")
   if pressable(vote) then
     local listed = wish:match("Wish list: .+$")
-    return "! Not answered. Press an answer.", T.amber, own and true, (listed and listed .. "." or "") .. after
+    listed = listed and listed .. "."
+    -- with a note the state is short and the note comes first: it says why an item is marked and is read whole
+    if own then return "Not answered", T.amber, true, after, false, nil, listed end
+    return "! Not answered. Press an answer.", T.amber, false, listed or ""
   end
   if vote.mine and vote.sent and not (vote.closed or V.Locked()) then
     return "Your answer: " .. label .. ", sent" .. roll .. ".", T.green, own and true, after, true, "Press another to change it."
@@ -1222,7 +1226,7 @@ local function paintCard(w)
   local room = POP - x - T.pad - corner - (w.under:GetText() ~= "" and TIMEW + T.gap or 0)
   w.item:SetText(fit(V.ItemName(vote.item), POP - x - T.pad - corner - TIMEW - T.gap, T.body))
   local recipe, c = vote.tiers[1].key == "need", vote.check or {}
-  local words, hex, long, rest, tick, hint = standing(vote)
+  local words, hex, long, rest, tick, hint, aside = standing(vote)
   local press = pressable(vote)
   local r, g, bl = U.RGB(press and T.amber or T.accent)
   w.fill:SetColorTexture(r, g, bl, 1)
@@ -1240,6 +1244,7 @@ local function paintCard(w)
   -- the words after the state are cut before the slot goes: it stays where it was when this player answers
   local whole = mark + U.Width(kind .. " \194\183 " .. words, T.small)
   if not own and (long or (list or rest) and whole > room) then kind = "" end
+  local slotted = kind
   if kind ~= "" and not own then kind = kind .. " \194\183 " end
   w.slot:SetText(kind)
   local at = own and T.pad or x + (kind ~= "" and U.Width(kind, T.small) or 0)
@@ -1261,6 +1266,13 @@ local function paintCard(w)
   if hint and U.Width(hint, T.small) <= far - at then
     local both = more ~= "" and hint .. " " .. more or hint
     more = U.Width(both, T.small) <= far - at and both or hint
+  end
+  -- a card with a wish list has the slot's row free behind the slot: a note that does not fit behind the state stands there whole,
+  -- and so does the list's choice when the note has its place. Nothing moves
+  if own and more ~= "" and U.Width(more, T.small) > far - at then aside, more = more:gsub("^\194\183 ", ""), "" end
+  if aside then
+    local both = slotted ~= "" and slotted .. " \194\183 " .. aside or aside
+    w.slot:SetText(fit(U.Width(both, T.small) <= room and both or aside, room, T.small))
   end
   if more ~= "" and far - at > 30 then
     w.rest:ClearAllPoints()
