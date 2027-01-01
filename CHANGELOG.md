@@ -2,6 +2,7 @@
 
 - A tank order saved on an earlier raid night no longer replaces tonight's turns from the website
 - The loot vote no longer looks answered before you press: the answers are amber until you do, then it says your answer was sent
+- The vote names the choice on your wish list in words (**Wish list: Major.**); the white edge and the words "your list" on the button are gone
 - Ask tanks asks first when the loaded groups are of another night
 - **Copy for the website** in Tank order shows its box also when the main window is closed
 
